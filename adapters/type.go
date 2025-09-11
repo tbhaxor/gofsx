@@ -1,0 +1,118 @@
+package adapters
+
+import (
+	"context"
+	"hash"
+	"time"
+
+	"github.com/gabriel-vasile/mimetype"
+)
+
+// VisibilityMode represents the visibility level of a file or directory.
+// It determines the accessibility of a resource (e.g., public vs private).
+type VisibilityMode string
+
+const (
+	// VisibilityPublic means the file or directory is accessible to all users.
+	VisibilityPublic VisibilityMode = "public"
+
+	// VisibilityPrivate means the file or directory is restricted to authorised users only.
+	VisibilityPrivate VisibilityMode = "private"
+)
+
+
+// Readable represents any storage backend that supports reading files.
+// It is satisfied by any type that implements the Read method.
+type Readable interface {
+	// Read reads the contents of the file at the given path and returns it as a byte slice.
+	Read(ctx context.Context, path string) ([]byte, error)
+}
+
+
+// Writable represents any storage backend that supports writing files.
+// TWriteConfig is the type of configuration used for writing (e.g., permissions, metadata).
+type Writable[TWriteConfig any] interface {
+	// Write writes content to the given path using the provided write configuration.
+	// If the file already exists, its contents are replaced.
+	Write(ctx context.Context, path string, content []byte, config *TWriteConfig) error
+}
+
+
+// Deletable represents any storage backend that supports deleting files or directories.
+// It is satisfied by any type that implements the Delete method.
+type Deletable interface {
+	// Delete removes the file or directory at the given path.
+	// If recurse is true, directories are removed recursively.
+	Delete(ctx context.Context, path string, recurse bool) error
+}
+
+
+// Movable represents any storage backend that supports both reading and deleting files.
+// It is satisfied by any type that implements both Readable and Deletable.
+type Movable interface {
+	Readable
+	Deletable
+}
+
+// Adapter defines a generic interface for interacting with a storage backend.
+// It provides methods for file operations such as reading, writing, deleting,
+// and metadata retrieval. Implementations may represent local filesystems,
+// cloud storage providers, or other backends.
+//
+// Type parameters:
+//   - TClient: the underlying storage client type (e.g., *s3.Client).
+//   - TWriteConfig: configuration used when writing files (e.g., permissions).
+//   - TPublicUrlConfig: configuration used when generating public URLs.
+//   - TTemporaryUrlConfig: configuration used when generating signed/temporary URLs.
+type Adapter[TClient any, TWriteConfig any, TPublicUrlConfig any, TTemporaryUrlConfig any] interface {
+	Writable[TWriteConfig]
+	Readable
+	Deletable
+
+	// GetPublicUrl returns a publicly accessible URL for the given path.
+	// The URL may depend on the storage provider and configuration.
+	GetPublicUrl(ctx context.Context, path string, config TPublicUrlConfig) (string, error)
+
+	// GetTemporaryUrl returns a signed, time-limited URL for the given path.
+	// This is typically used to grant temporary access to a resource.
+	GetTemporaryUrl(ctx context.Context, path string, config TTemporaryUrlConfig) (string, error)
+
+	// ListContents lists the contents of the directory at the given path.
+	// If recurse is true, it performs a recursive listing of subdirectories.
+	ListContents(ctx context.Context, path string, recurse bool) ([]string, error)
+
+	// Copy duplicates the file from sourcePath to destPath within the same storage backend.
+	Copy(ctx context.Context, sourcePath string, destPath string) error
+
+	// Move renames or relocates a file from sourcePath to destPath.
+	Move(ctx context.Context, sourcePath string, destPath string) error
+
+	// Exists checks whether a file or directory exists at the given path.
+	Exists(ctx context.Context, path string) (bool, error)
+
+	// LastModified returns the last modification time of the file at the given path.
+	LastModified(ctx context.Context, path string) (*time.Time, error)
+
+	// MimeType returns the detected MIME type of the file at the given path.
+	// Detection is performed using content sniffing where possible.
+	MimeType(ctx context.Context, path string) (*mimetype.MIME, error)
+
+	// Size returns the size of the file at the given path in bytes.
+	Size(ctx context.Context, path string) (uint, error)
+
+	// Visibility returns the visibility mode of the file or directory at the given path.
+	// If the visibility cannot be determined, it returns an error.
+	Visibility(ctx context.Context, path string) (VisibilityMode, error)
+
+	// SetVisibility change the visibility mode of the file or directory at the given path.
+	// If VisibilityMode can't be set, it returns an error.
+	SetVisibility(ctx context.Context, path string, visibility VisibilityMode) error
+
+	// ComputeChecksum computes a hash checksum of the file at the given path
+	// using the provided hash.Hash (e.g., SHA-256, MD5).
+	ComputeChecksum(ctx context.Context, path string, hasher hash.Hash) (string, error)
+
+	// GetClient returns the underlying storage client instance used by the adapter.
+	// The type depends on the backend implementation (e.g., *s3.Client for AWS S3).
+	GetClient() *TClient
+}
