@@ -1,6 +1,6 @@
 module gitlab.com/tbhaxor/gofsx
 
-go 1.25.1
+go 1.21
 
 require (
 	github.com/gabriel-vasile/mimetype v1.4.10
