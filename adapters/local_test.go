@@ -581,7 +581,7 @@ func TestLocalAdapter(t *testing.T) {
 			mime, err := adapter.MimeType(context.Background(), filename)
 			assert.Nil(t, err)
 			assert.NotNil(t, mime)
-			assert.True(t, strings.HasPrefix(mime.String(), "text/plain"))
+			assert.True(t, strings.HasPrefix(mime, "text/plain"))
 		})
 
 		t.Run("should error for non-existent file", func(t *testing.T) {

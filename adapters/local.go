@@ -274,18 +274,22 @@ func (a *localadapter) Size(_ context.Context, path string) (uint, error) {
 	return uint(stat.Size()), nil
 }
 
-func (a *localadapter) MimeType(_ context.Context, path string) (*mimetype.MIME, error) {
+func (a *localadapter) MimeType(_ context.Context, path string) (string, error) {
 	resolvedPath, err := a.resolvePath(path)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 
 	_, err = os.Stat(resolvedPath)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 
-	return mimetype.DetectFile(resolvedPath)
+	mimeType, err := mimetype.DetectFile(resolvedPath)
+	if err != nil {
+		return "", err
+	}
+	return mimeType.String(), nil
 }
 
 func (a *localadapter) ComputeChecksum(_ context.Context, path string, hash hash.Hash) (string, error) {

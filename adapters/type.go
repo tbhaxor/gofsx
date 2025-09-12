@@ -4,8 +4,6 @@ import (
 	"context"
 	"hash"
 	"time"
-
-	"github.com/gabriel-vasile/mimetype"
 )
 
 // VisibilityMode represents the visibility level of a file or directory.
@@ -20,14 +18,12 @@ const (
 	VisibilityPrivate VisibilityMode = "private"
 )
 
-
 // Readable represents any storage backend that supports reading files.
 // It is satisfied by any type that implements the Read method.
 type Readable interface {
 	// Read reads the contents of the file at the given path and returns it as a byte slice.
 	Read(ctx context.Context, path string) ([]byte, error)
 }
-
 
 // Writable represents any storage backend that supports writing files.
 // TWriteConfig is the type of configuration used for writing (e.g., permissions, metadata).
@@ -37,7 +33,6 @@ type Writable[TWriteConfig any] interface {
 	Write(ctx context.Context, path string, content []byte, config *TWriteConfig) error
 }
 
-
 // Deletable represents any storage backend that supports deleting files or directories.
 // It is satisfied by any type that implements the Delete method.
 type Deletable interface {
@@ -45,7 +40,6 @@ type Deletable interface {
 	// If recurse is true, directories are removed recursively.
 	Delete(ctx context.Context, path string, recurse bool) error
 }
-
 
 // Movable represents any storage backend that supports both reading and deleting files.
 // It is satisfied by any type that implements both Readable and Deletable.
@@ -95,7 +89,7 @@ type Adapter[TClient any, TWriteConfig any, TPublicUrlConfig any, TTemporaryUrlC
 
 	// MimeType returns the detected MIME type of the file at the given path.
 	// Detection is performed using content sniffing where possible.
-	MimeType(ctx context.Context, path string) (*mimetype.MIME, error)
+	MimeType(ctx context.Context, path string) (string, error)
 
 	// Size returns the size of the file at the given path in bytes.
 	Size(ctx context.Context, path string) (uint, error)
