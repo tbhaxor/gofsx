@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"hash"
+	"io/fs"
 	"time"
 )
 
@@ -110,3 +111,13 @@ type Adapter[TClient any, TWriteConfig any, TPublicUrlConfig any, TTemporaryUrlC
 	// The type depends on the backend implementation (e.g., *s3.Client for AWS S3).
 	GetClient() *TClient
 }
+
+// LocalAdapter is a type alias for the generic Adapter interface specialized for local filesystem operations.
+//
+// - TClient: fs.FS (the Go filesystem interface)
+// - TWriteConfig: LocalWriteOptions (options for writing files)
+// - TPublicUrlConfig: any (not used for local adapter)
+// - TTemporaryUrlConfig: any (not used for local adapter)
+//
+// Use LocalAdapter to interact with local filesystems using the unified Adapter API.
+type LocalAdapter Adapter[fs.FS, LocalWriteOptions, any, any]

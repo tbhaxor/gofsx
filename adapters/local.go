@@ -38,7 +38,7 @@ func (a *localadapter) resolvePath(path string) (string, error) {
 	return resolvedPath, nil
 }
 
-func NewLocalAdapter(basePath string, visibility map[string]map[VisibilityMode]os.FileMode) (Adapter[fs.FS, LocalWriteOptions, any, any], error) {
+func NewLocalAdapter(basePath string, visibility map[string]map[VisibilityMode]os.FileMode) (LocalAdapter, error) {
 	if !filepath.IsAbs(basePath) {
 		absBasePath, err := filepath.Abs(basePath)
 		if err != nil {
@@ -302,6 +302,7 @@ func (a *localadapter) ComputeChecksum(_ context.Context, path string, hash hash
 	if err != nil {
 		return "", err
 	}
+
 	_, err = io.Copy(hash, file)
 	if err != nil {
 		return "", err

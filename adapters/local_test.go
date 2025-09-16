@@ -2,7 +2,8 @@ package adapters_test
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/sha1"
+	"encoding/hex"
 	"fmt"
 	"math/rand"
 	"os"
@@ -597,19 +598,22 @@ func TestLocalAdapter(t *testing.T) {
 		assert.NotNil(t, adapter)
 
 		t.Run("should return checksum for existing file", func(t *testing.T) {
-			filename := "sum.txt"
 			content := []byte("checksum")
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, filename), content, 0o644))
-			h := sha256.New()
+			hash := sha1.New()
+			hash.Write(content)
+			digest := hex.EncodeToString(hash.Sum(nil))
+			hash.Reset()
+			filename := "sum.txt"
+			os.WriteFile(filepath.Join(tempDir, filename), content, 0o644)
 
-			cs, err := adapter.ComputeChecksum(context.Background(), filename, h)
+			cs, err := adapter.ComputeChecksum(context.Background(), filename, hash)
 			assert.Nil(t, err)
+			assert.Equal(t, digest, cs)
 			assert.NotEmpty(t, cs)
 		})
 
 		t.Run("should error for non-existent file", func(t *testing.T) {
-			h := sha256.New()
-			_, err := adapter.ComputeChecksum(context.Background(), "nope.txt", h)
+			_, err := adapter.ComputeChecksum(context.Background(), "nope.txt", sha1.New())
 			assert.NotNil(t, err)
 		})
 	})
