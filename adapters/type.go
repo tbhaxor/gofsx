@@ -5,7 +5,14 @@ import (
 	"hash"
 	"io/fs"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
+
+// VersionIdKey is a standard metadata key used to pass the version ID along with key.
+// This is useful for adapters that support versioned files (e.g., S3, GCS, etc).
+// Use this key to consistently reference version information across different backends.
+const VersionIdKey = "gofsx-version-id"
 
 // VisibilityMode represents the visibility level of a file or directory.
 // It determines the accessibility of a resource (e.g., public vs private).
@@ -121,3 +128,13 @@ type Adapter[TClient any, TWriteConfig any, TPublicUrlConfig any, TTemporaryUrlC
 //
 // Use LocalAdapter to interact with local filesystems using the unified Adapter API.
 type LocalAdapter Adapter[fs.FS, LocalWriteOptions, any, any]
+
+// S3Adapter is a type alias for the generic Adapter interface specialized for AWS S3 operations.
+//
+// - TClient: *s3.Client (AWS S3 client)
+// - TWriteConfig: S3WriteConfig (options for writing files to S3)
+// - TPublicUrlConfig: S3PublicUrlConfig (options for generating public URLs)
+// - TTemporaryUrlConfig: any (not used for S3 adapter)
+//
+// Use S3Adapter to interact with AWS S3 buckets using the unified Adapter API.
+type S3Adapter Adapter[s3.Client, S3WriteConfig, S3PublicUrlConfig, any]

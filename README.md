@@ -85,7 +85,7 @@ err := gofsx.MoveBetweenAdapter(ctx, srcAdapter, "foo.txt", dstAdapter, "bar.txt
 
 ## Roadmap
 - [x] Local adapter
-- [ ] S3 adapter
+- [x] S3 adapter
 - [ ] FTP adapter
 - [ ] Google Cloud Storage adapter
 - [ ] Azure Blob Storage adapter
