@@ -4,9 +4,7 @@ variables:
 # Linux jobs (default GitLab runners)
 linux_tests:
   script:
-    - echo "Running tests with Go ${GO_VERSION} on ${CI_RUNNER_EXECUTABLE_ARCH}"
-    - go version
-    - go test ./...
+    - go test -v -timeout 10m ./...
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
