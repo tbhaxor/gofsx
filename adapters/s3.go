@@ -64,11 +64,18 @@ type S3WriteConfig struct {
 // NewS3Adapter creates a new S3 adapter for the given AWS config and bucket.
 // Optionally, a custom visibility-to-ACL mapping can be provided. If nil, defaults are used.
 // Returns an Adapter for S3 operations, or an error if the bucket does not exist or is inaccessible.
-func NewS3Adapter(cfg aws.Config, bucketName string, visibility map[VisibilityMode]types.ObjectCannedACL) (S3Adapter, error) {
+func NewS3Adapter(ctx context.Context, cfg aws.Config, bucketName string, visibility map[VisibilityMode]types.ObjectCannedACL) (S3Adapter, error) {
 	client := s3.NewFromConfig(cfg)
-	_, err := client.HeadBucket(context.Background(), &s3.HeadBucketInput{
-		Bucket: aws.String(bucketName),
-	})
+	errChan := makeErrChan()
+
+	go func() {
+		_, err := client.HeadBucket(ctx, &s3.HeadBucketInput{
+			Bucket: aws.String(bucketName),
+		})
+		errChan <- err
+	}()
+
+	err := waitForErr(ctx, errChan)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +140,7 @@ func (a *s3adapter) deleteAllVersions(ctx context.Context, key string) error {
 }
 
 func (a *s3adapter) Delete(ctx context.Context, path string, recurse bool) error {
-	errChan := make(chan error, 1)
+	errChan := makeErrChan()
 
 	s3Key, versionId, err := validateAndParseS3Path(path)
 	if err != nil {
@@ -191,17 +198,11 @@ func (a *s3adapter) Delete(ctx context.Context, path string, recurse bool) error
 		errChan <- nil
 	}()
 
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case err := <-errChan:
-		return err
-	}
+	return waitForErr(ctx, errChan)
 }
 
 func (a *s3adapter) LastModified(ctx context.Context, path string) (*time.Time, error) {
-	errChan := make(chan error, 1)
-	timeChan := make(chan *time.Time, 1)
+	modTimeChan, errChan := makeValueErrChans[*time.Time]()
 
 	s3Key, _, err := validateAndParseS3Path(path)
 	if err != nil {
@@ -209,7 +210,7 @@ func (a *s3adapter) LastModified(ctx context.Context, path string) (*time.Time, 
 	}
 	go func() {
 		defer close(errChan)
-		defer close(timeChan)
+		defer close(modTimeChan)
 
 		response, err := a.client.HeadObject(ctx, &s3.HeadObjectInput{
 			Bucket: aws.String(a.bucketName),
@@ -218,23 +219,15 @@ func (a *s3adapter) LastModified(ctx context.Context, path string) (*time.Time, 
 		if err != nil {
 			errChan <- err
 		} else {
-			timeChan <- response.LastModified
+			modTimeChan <- response.LastModified
 		}
 	}()
 
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case err := <-errChan:
-		return nil, err
-	case modTime := <-timeChan:
-		return modTime, nil
-	}
+	return waitForValueOrErr(ctx, modTimeChan, errChan)
 }
 
 func (a *s3adapter) ListContents(ctx context.Context, path string, recurse bool) ([]string, error) {
-	keysChan := make(chan []string, 1)
-	errChan := make(chan error, 1)
+	keysChan, errChan := makeValueErrChans[[]string]()
 
 	go func() {
 		defer close(keysChan)
@@ -274,19 +267,11 @@ func (a *s3adapter) ListContents(ctx context.Context, path string, recurse bool)
 		keysChan <- keys
 	}()
 
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case err := <-errChan:
-		return nil, err
-	case keys := <-keysChan:
-		return keys, nil
-	}
+	return waitForValueOrErr(ctx, keysChan, errChan)
 }
 
 func (a *s3adapter) MimeType(ctx context.Context, path string) (string, error) {
-	errChan := make(chan error, 1)
-	mimeChan := make(chan string, 1)
+	mimeChan, errChan := makeValueErrChans[string]()
 
 	s3Key, versionId, err := validateAndParseS3Path(path)
 	if err != nil {
@@ -320,19 +305,11 @@ func (a *s3adapter) MimeType(ctx context.Context, path string) (string, error) {
 		}
 	}()
 
-	select {
-	case <-ctx.Done():
-		return "", ctx.Err()
-	case err := <-errChan:
-		return "", err
-	case mime := <-mimeChan:
-		return mime, nil
-	}
+	return waitForValueOrErr(ctx, mimeChan, errChan)
 }
 
 func (a *s3adapter) Read(ctx context.Context, path string) ([]byte, error) {
-	contentChan := make(chan []byte, 1)
-	errChan := make(chan error, 1)
+	contentChan, errChan := makeValueErrChans[[]byte]()
 
 	s3Key, versionId, err := validateAndParseS3Path(path)
 	if err != nil {
@@ -360,19 +337,11 @@ func (a *s3adapter) Read(ctx context.Context, path string) ([]byte, error) {
 		}
 	}()
 
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case err := <-errChan:
-		return nil, err
-	case content := <-contentChan:
-		return content, nil
-	}
+	return waitForValueOrErr(ctx, contentChan, errChan)
 }
 
 func (a *s3adapter) Size(ctx context.Context, path string) (uint, error) {
-	sizeChan := make(chan uint, 1)
-	errChan := make(chan error, 1)
+	sizeChan, errChan := makeValueErrChans[uint]()
 
 	s3Key, versionId, err := validateAndParseS3Path(path)
 	if err != nil {
@@ -402,18 +371,12 @@ func (a *s3adapter) Size(ctx context.Context, path string) (uint, error) {
 		}
 	}()
 
-	select {
-	case <-ctx.Done():
-		return 0, ctx.Err()
-	case err := <-errChan:
-		return 0, err
-	case size := <-sizeChan:
-		return size, nil
-	}
+	return waitForValueOrErr(ctx, sizeChan, errChan)
 }
 
 func (a *s3adapter) Write(ctx context.Context, path string, content []byte, config *S3WriteConfig) error {
-	errChan := make(chan error, 1)
+	errChan := makeErrChan()
+
 	if config == nil {
 		config = &S3WriteConfig{
 			Visibility: VisibilityPublic,
@@ -453,12 +416,7 @@ func (a *s3adapter) Write(ctx context.Context, path string, content []byte, conf
 		errChan <- err
 	}()
 
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case err := <-errChan:
-		return err
-	}
+	return waitForErr(ctx, errChan)
 }
 
 func (a *s3adapter) GetClient() *s3.Client {
@@ -466,8 +424,7 @@ func (a *s3adapter) GetClient() *s3.Client {
 }
 
 func (a *s3adapter) GetPublicUrl(ctx context.Context, path string, config S3PublicUrlConfig) (string, error) {
-	errChan := make(chan error, 1)
-	urlChan := make(chan string, 1)
+	urlChan, errChan := makeValueErrChans[string]()
 
 	s3Key, versionId, err := validateAndParseS3Path(path)
 	if err != nil {
@@ -518,14 +475,7 @@ func (a *s3adapter) GetPublicUrl(ctx context.Context, path string, config S3Publ
 		}
 	}()
 
-	select {
-	case <-ctx.Done():
-		return "", ctx.Err()
-	case err := <-errChan:
-		return "", err
-	case publicUrl := <-urlChan:
-		return publicUrl, nil
-	}
+	return waitForValueOrErr(ctx, urlChan, errChan)
 }
 
 func (a *s3adapter) GetTemporaryUrl(ctx context.Context, path string, config any) (string, error) {
@@ -533,7 +483,7 @@ func (a *s3adapter) GetTemporaryUrl(ctx context.Context, path string, config any
 }
 
 func (a *s3adapter) Copy(ctx context.Context, sourcePath string, destPath string) error {
-	errChan := make(chan error, 1)
+	errChan := makeErrChan()
 
 	srcS3Key, _, err := validateAndParseS3Path(sourcePath)
 	if err != nil {
@@ -559,12 +509,7 @@ func (a *s3adapter) Copy(ctx context.Context, sourcePath string, destPath string
 		errChan <- err
 	}()
 
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case err := <-errChan:
-		return err
-	}
+	return waitForErr(ctx, errChan)
 }
 
 func (a *s3adapter) Move(ctx context.Context, sourcePath string, destPath string) error {
@@ -580,8 +525,7 @@ func (a *s3adapter) Move(ctx context.Context, sourcePath string, destPath string
 }
 
 func (a *s3adapter) ComputeChecksum(ctx context.Context, path string, hash hash.Hash) (string, error) {
-	hashChan := make(chan string, 1)
-	errChan := make(chan error, 1)
+	csChan, errChan := makeValueErrChans[string]()
 
 	s3Key, versionId, err := validateAndParseS3Path(path)
 	if err != nil {
@@ -589,7 +533,7 @@ func (a *s3adapter) ComputeChecksum(ctx context.Context, path string, hash hash.
 	}
 
 	go func() {
-		defer close(hashChan)
+		defer close(csChan)
 		defer close(errChan)
 
 		object, err := a.client.GetObject(ctx, &s3.GetObjectInput{
@@ -607,22 +551,14 @@ func (a *s3adapter) ComputeChecksum(ctx context.Context, path string, hash hash.
 			errChan <- err
 			return
 		}
-		hashChan <- hex.EncodeToString(hash.Sum(nil))
+		csChan <- hex.EncodeToString(hash.Sum(nil))
 	}()
 
-	select {
-	case <-ctx.Done():
-		return "", ctx.Err()
-	case err := <-errChan:
-		return "", err
-	case v := <-hashChan:
-		return v, nil
-	}
+	return waitForValueOrErr(ctx, csChan, errChan)
 }
 
 func (s *s3adapter) Visibility(ctx context.Context, path string) (VisibilityMode, error) {
-	errChan := make(chan error, 1)
-	visChan := make(chan VisibilityMode, 1)
+	visChan, errChan := makeValueErrChans[VisibilityMode]()
 
 	s3Key, versionId, err := validateAndParseS3Path(path)
 	if err != nil {
@@ -655,18 +591,11 @@ func (s *s3adapter) Visibility(ctx context.Context, path string) (VisibilityMode
 		visChan <- VisibilityPrivate
 	}()
 
-	select {
-	case <-ctx.Done():
-		return "", ctx.Err()
-	case err := <-errChan:
-		return "", err
-	case vis := <-visChan:
-		return vis, nil
-	}
+	return waitForValueOrErr(ctx, visChan, errChan)
 }
 
 func (a *s3adapter) SetVisibility(ctx context.Context, path string, visibility VisibilityMode) error {
-	errChan := make(chan error, 1)
+	errChan := makeErrChan()
 
 	objAcl, ok := a.visibilityToACL[visibility]
 	if !ok {
@@ -690,17 +619,11 @@ func (a *s3adapter) SetVisibility(ctx context.Context, path string, visibility V
 		errChan <- err
 	}()
 
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case err := <-errChan:
-		return err
-	}
+	return waitForErr(ctx, errChan)
 }
 
 func (a *s3adapter) Exists(ctx context.Context, path string) (bool, error) {
-	existsChan := make(chan bool, 1)
-	errChan := make(chan error, 1)
+	existsChan, errChan := makeValueErrChans[bool]()
 
 	s3Key, versionId, err := validateAndParseS3Path(path)
 	if err != nil {
@@ -728,12 +651,5 @@ func (a *s3adapter) Exists(ctx context.Context, path string) (bool, error) {
 		existsChan <- true
 	}()
 
-	select {
-	case <-ctx.Done():
-		return false, ctx.Err()
-	case err := <-errChan:
-		return false, err
-	case exists := <-existsChan:
-		return exists, nil
-	}
+	return waitForValueOrErr(ctx, existsChan, errChan)
 }

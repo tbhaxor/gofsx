@@ -54,11 +54,20 @@ func setupObject(t *testing.T, adapter adapters.S3Adapter, config *adapters.S3Wr
 
 func TestS3Adapter(t *testing.T) {
 	cfg, _ := config.LoadDefaultConfig(context.Background(), config.WithRegion("us-east-1"))
-	adapter, err := adapters.NewS3Adapter(cfg, aws.ToString(awsTestBucket), nil)
+	adapter, err := adapters.NewS3Adapter(context.Background(), cfg, aws.ToString(awsTestBucket), nil)
 	assert.Empty(t, err)
 
+	t.Run("should return error when context deadline exceeds", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+		defer cancel()
+
+		adapter, err := adapters.NewS3Adapter(ctx, cfg, *awsTestBucket, nil)
+		assert.Empty(t, adapter)
+		assert.ErrorIs(t, context.DeadlineExceeded, err)
+	})
+
 	t.Run("should return error when bucket is not found", func(t *testing.T) {
-		adapter, err := adapters.NewS3Adapter(cfg, "some random storage bucket", nil)
+		adapter, err := adapters.NewS3Adapter(context.Background(), cfg, "some random storage bucket", nil)
 		assert.Empty(t, adapter)
 		var apiErr *awshttp.ResponseError
 		assert.ErrorAs(t, err, &apiErr)
@@ -105,7 +114,7 @@ func TestS3Adapter(t *testing.T) {
 	})
 
 	t.Run("should use visibility mapping provided in contructor", func(t *testing.T) {
-		adapter, _ := adapters.NewS3Adapter(cfg, *awsTestBucket, map[adapters.VisibilityMode]types.ObjectCannedACL{adapters.VisibilityPublic: types.ObjectCannedACLPublicReadWrite})
+		adapter, _ := adapters.NewS3Adapter(context.Background(), cfg, *awsTestBucket, map[adapters.VisibilityMode]types.ObjectCannedACL{adapters.VisibilityPublic: types.ObjectCannedACLPublicReadWrite})
 		key := randomKey()
 		adapter.Write(context.Background(), key, []byte("hello world"), &adapters.S3WriteConfig{Visibility: adapters.VisibilityPublic})
 		t.Cleanup(func() {
