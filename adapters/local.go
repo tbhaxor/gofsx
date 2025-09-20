@@ -27,17 +27,6 @@ type LocalWriteOptions struct {
 	FileMode fs.FileMode
 }
 
-func (a *localadapter) resolvePath(path string) (string, error) {
-	resolvedPath, err := filepath.Abs(filepath.Join(a.basePath, path))
-	if err != nil {
-		return "", err
-	}
-	if !strings.HasPrefix(resolvedPath, a.basePath) {
-		return "", errors.New("path should be realtive to adapter base path")
-	}
-	return resolvedPath, nil
-}
-
 func NewLocalAdapter(basePath string, visibility map[string]map[VisibilityMode]os.FileMode) (LocalAdapter, error) {
 	if !filepath.IsAbs(basePath) {
 		absBasePath, err := filepath.Abs(basePath)
@@ -90,7 +79,7 @@ func (a *localadapter) GetTemporaryUrl(_ context.Context, path string, _ any) (s
 }
 
 func (a *localadapter) ListContents(_ context.Context, path string, recursive bool) ([]string, error) {
-	resolvedPath, err := a.resolvePath(path)
+	resolvedPath, err := resolvePath(a.basePath, path)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +114,7 @@ func (a *localadapter) Write(_ context.Context, path string, content []byte, opt
 		openMode = options.OpenMode
 	}
 
-	resolvedPath, err := a.resolvePath(path)
+	resolvedPath, err := resolvePath(a.basePath, path)
 	if err != nil {
 		return err
 	}
@@ -145,7 +134,7 @@ func (a *localadapter) Write(_ context.Context, path string, content []byte, opt
 }
 
 func (a *localadapter) Read(_ context.Context, path string) ([]byte, error) {
-	resolvedPath, err := a.resolvePath(path)
+	resolvedPath, err := resolvePath(a.basePath, path)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +153,7 @@ func (a *localadapter) Read(_ context.Context, path string) ([]byte, error) {
 }
 
 func (a *localadapter) Delete(_ context.Context, path string, recurse bool) error {
-	resolvedPath, err := a.resolvePath(path)
+	resolvedPath, err := resolvePath(a.basePath, path)
 	if err != nil {
 		return err
 	}
@@ -176,13 +165,13 @@ func (a *localadapter) Delete(_ context.Context, path string, recurse bool) erro
 }
 
 func (a *localadapter) Copy(_ context.Context, sourcePath string, destPath string) error {
-	resolvedPath, err := a.resolvePath(sourcePath)
+	resolvedPath, err := resolvePath(a.basePath, sourcePath)
 	if err != nil {
 		return err
 	}
 
 	if !filepath.IsAbs(destPath) {
-		resolvedDestPath, err := a.resolvePath(destPath)
+		resolvedDestPath, err := resolvePath(a.basePath, destPath)
 		if err != nil {
 			return err
 		}
@@ -215,13 +204,13 @@ func (a *localadapter) Copy(_ context.Context, sourcePath string, destPath strin
 }
 
 func (a *localadapter) Move(_ context.Context, sourcePath string, destPath string) error {
-	resolvedPath, err := a.resolvePath(sourcePath)
+	resolvedPath, err := resolvePath(a.basePath, sourcePath)
 	if err != nil {
 		return err
 	}
 
 	if !filepath.IsAbs(destPath) {
-		resolvedDestPath, err := a.resolvePath(destPath)
+		resolvedDestPath, err := resolvePath(a.basePath, destPath)
 		if err != nil {
 			return err
 		}
@@ -237,7 +226,7 @@ func (a *localadapter) Move(_ context.Context, sourcePath string, destPath strin
 }
 
 func (a *localadapter) Exists(_ context.Context, path string) (bool, error) {
-	resolvedPath, err := a.resolvePath(path)
+	resolvedPath, err := resolvePath(a.basePath, path)
 	if err != nil {
 		return false, err
 	}
@@ -246,7 +235,7 @@ func (a *localadapter) Exists(_ context.Context, path string) (bool, error) {
 }
 
 func (a *localadapter) LastModified(_ context.Context, path string) (*time.Time, error) {
-	resolvedPath, err := a.resolvePath(path)
+	resolvedPath, err := resolvePath(a.basePath, path)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +250,7 @@ func (a *localadapter) LastModified(_ context.Context, path string) (*time.Time,
 }
 
 func (a *localadapter) Size(_ context.Context, path string) (uint, error) {
-	resolvedPath, err := a.resolvePath(path)
+	resolvedPath, err := resolvePath(a.basePath, path)
 	if err != nil {
 		return 0, err
 	}
@@ -275,7 +264,7 @@ func (a *localadapter) Size(_ context.Context, path string) (uint, error) {
 }
 
 func (a *localadapter) MimeType(_ context.Context, path string) (string, error) {
-	resolvedPath, err := a.resolvePath(path)
+	resolvedPath, err := resolvePath(a.basePath, path)
 	if err != nil {
 		return "", err
 	}
@@ -293,7 +282,7 @@ func (a *localadapter) MimeType(_ context.Context, path string) (string, error) 
 }
 
 func (a *localadapter) ComputeChecksum(_ context.Context, path string, hash hash.Hash) (string, error) {
-	resolvedPath, err := a.resolvePath(path)
+	resolvedPath, err := resolvePath(a.basePath, path)
 	if err != nil {
 		return "", err
 	}
@@ -312,7 +301,7 @@ func (a *localadapter) ComputeChecksum(_ context.Context, path string, hash hash
 }
 
 func (a *localadapter) Visibility(_ context.Context, path string) (VisibilityMode, error) {
-	resolvedPath, err := a.resolvePath(path)
+	resolvedPath, err := resolvePath(a.basePath, path)
 	if err != nil {
 		return "", err
 	}
@@ -342,7 +331,7 @@ func (a *localadapter) Visibility(_ context.Context, path string) (VisibilityMod
 }
 
 func (a *localadapter) SetVisibility(_ context.Context, path string, visibility VisibilityMode) error {
-	resolvedPath, err := a.resolvePath(path)
+	resolvedPath, err := resolvePath(a.basePath, path)
 	if err != nil {
 		return err
 	}

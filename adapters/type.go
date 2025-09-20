@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/jlaffaye/ftp"
 )
 
 // VersionIdKey is a standard metadata key used to pass the version ID along with key.
@@ -138,3 +139,5 @@ type LocalAdapter Adapter[fs.FS, LocalWriteOptions, any, any]
 //
 // Use S3Adapter to interact with AWS S3 buckets using the unified Adapter API.
 type S3Adapter Adapter[s3.Client, S3WriteConfig, S3PublicUrlConfig, any]
+
+type FTPAdapter Adapter[ftp.ServerConn, FTPWriteConfig, any, any]

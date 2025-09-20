@@ -3,6 +3,13 @@ variables:
 
 # Linux jobs (default GitLab runners)
 linux_tests:
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y proftpd-basic ftp
+    - cp ./tests/proftpd.conf /etc/proftpd/conf.d/gofsx.conf
+    - useradd -m -s /bin/bash gofsx
+    - echo "gofsx:gofsx" | chpasswd
+    - service proftpd start
   script:
     - go test -v -timeout 10m ./...
   rules:
