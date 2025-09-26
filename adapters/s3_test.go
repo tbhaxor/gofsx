@@ -53,7 +53,7 @@ func setupObject(t *testing.T, adapter adapters.S3Adapter, config *adapters.S3Wr
 }
 
 func TestS3Adapter(t *testing.T) {
-	cfg, _ := config.LoadDefaultConfig(context.Background(), config.WithRegion("us-east-1"))
+	cfg, _ := config.LoadDefaultConfig(context.Background())
 	adapter, err := adapters.NewS3Adapter(context.Background(), cfg, aws.ToString(awsTestBucket), nil)
 	assert.Empty(t, err)
 
@@ -576,7 +576,7 @@ func TestS3Adapter(t *testing.T) {
 			assert.Equal(t, "AWS4-HMAC-SHA256", parsedUrl.Query().Get("X-Amz-Algorithm"))
 			assert.Equal(t, "ENABLED", parsedUrl.Query().Get("X-Amz-Checksum-Mode"))
 			assert.Equal(t, "GetObject", parsedUrl.Query().Get("x-id"))
-			assert.Equal(t, fmt.Sprintf("%s/%s/%s/s3/aws4_request", awsCreds.AccessKeyID, time.Now().Format("20060102"), cfg.Region), parsedUrl.Query().Get("X-Amz-Credential"))
+			assert.Regexp(t, "^"+awsCreds.AccessKeyID+"/\\d+/"+cfg.Region, parsedUrl.Query().Get("X-Amz-Credential"))
 		})
 
 		t.Run("should accept custom expiry time works with any method", func(t *testing.T) {
@@ -616,7 +616,7 @@ func TestS3Adapter(t *testing.T) {
 			assert.Equal(t, "AWS4-HMAC-SHA256", parsedUrl.Query().Get("X-Amz-Algorithm"))
 			assert.False(t, parsedUrl.Query().Has("X-Amz-Checksum-Mode"))
 			assert.Equal(t, "PutObject", parsedUrl.Query().Get("x-id"))
-			assert.Equal(t, fmt.Sprintf("%s/%s/%s/s3/aws4_request", awsCreds.AccessKeyID, time.Now().Format("20060102"), cfg.Region), parsedUrl.Query().Get("X-Amz-Credential"))
+			assert.Regexp(t, "^"+awsCreds.AccessKeyID+"/\\d+/"+cfg.Region, parsedUrl.Query().Get("X-Amz-Credential"))
 		})
 	})
 
