@@ -53,7 +53,7 @@ func setupObject(t *testing.T, adapter adapters.S3Adapter, config *adapters.S3Wr
 }
 
 func TestS3Adapter(t *testing.T) {
-	cfg, _ := config.LoadDefaultConfig(context.Background(), config.WithRegion("us-east-1"))
+	cfg, _ := config.LoadDefaultConfig(context.Background())
 	adapter, err := adapters.NewS3Adapter(context.Background(), cfg, aws.ToString(awsTestBucket), nil)
 	assert.Empty(t, err)
 
