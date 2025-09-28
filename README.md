@@ -20,9 +20,11 @@ go get gitlab.com/tbhaxor/gofsx
 ## Usage Example
 
 ```go
+package main
+
 import (
-	"context"
 	"fmt"
+
 	"gitlab.com/tbhaxor/gofsx"
 	"gitlab.com/tbhaxor/gofsx/adapters"
 )
@@ -33,7 +35,7 @@ localTmp, err := adapters.NewLocalAdapter("/tmp", nil)
 // List files
 files, err := localHome.ListContents(ctx, ".", true)
 if err != nil {
-	panic(err)
+    panic(err)
 }
 
 fmt.Println(files)
@@ -83,13 +85,12 @@ err := gofsx.CopyBetweenAdapter(ctx, srcAdapter, "foo.txt", dstAdapter, "bar.txt
 err := gofsx.MoveBetweenAdapter(ctx, srcAdapter, "foo.txt", dstAdapter, "bar.txt", &dstAdapterWriteConfig)
 ```
 
-## Roadmap
+## Adapters
 - [x] Local adapter
 - [x] S3 adapter
 - [x] FTP adapter
-- [ ] Google Cloud Storage adapter
+- [x] Google Cloud Storage adapter
 - [ ] Azure Blob Storage adapter
-- [ ] More features and docs
 
 ## Contributing
 

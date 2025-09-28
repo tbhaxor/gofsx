@@ -27,6 +27,21 @@ type LocalWriteOptions struct {
 	FileMode fs.FileMode
 }
 
+// NewLocalAdapter creates a new local filesystem adapter rooted at the specified base path.
+//
+// The function ensures the base path is absolute and exists as a directory. If a relative path is provided,
+// it is converted to an absolute path. If the base path does not exist or is not a directory, an error is returned.
+//
+// Visibility modes for files and directories can be customized via the `visibility` parameter. If nil, default
+// Unix permissions are used (private/public for files and directories, matching PHP Flysystem defaults).
+//
+// Parameters:
+//   - basePath: The root directory for the adapter. Must exist and be a directory.
+//   - visibility: Optional map specifying file and directory permissions for each visibility mode.
+//
+// Returns:
+//   - LocalAdapter: The initialized adapter instance.
+//   - error: Any error encountered during initialization (invalid path, not a directory, etc.).
 func NewLocalAdapter(basePath string, visibility map[string]map[VisibilityMode]os.FileMode) (LocalAdapter, error) {
 	if !filepath.IsAbs(basePath) {
 		absBasePath, err := filepath.Abs(basePath)
@@ -193,7 +208,7 @@ func (a *localadapter) Copy(_ context.Context, sourcePath string, destPath strin
 	}
 	defer srcFile.Close()
 
-	dstFile, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY, os.FileMode(a.fileVisibility[VisibilityPublic]))
+	dstFile, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY, a.fileVisibility[VisibilityPublic])
 	if err != nil {
 		return err
 	}
@@ -217,7 +232,7 @@ func (a *localadapter) Move(_ context.Context, sourcePath string, destPath strin
 		destPath = resolvedDestPath
 	}
 
-	err = os.MkdirAll(filepath.Dir(destPath), os.FileMode(a.dirVisibility[VisibilityPublic]))
+	err = os.MkdirAll(filepath.Dir(destPath), a.dirVisibility[VisibilityPublic])
 	if err != nil {
 		return err
 	}

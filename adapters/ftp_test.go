@@ -541,12 +541,12 @@ func TestFTPAdapter(t *testing.T) {
 		})
 
 		t.Run("should use md5 if hasher is nil", func(t *testing.T) {
-			hash := md5.New()
+			h := md5.New()
 			path := setupFileForFtpAdapter(t, adapter)
 
-			_, err := hash.Write([]byte("hello world"))
+			_, err := h.Write([]byte("hello world"))
 			assert.Empty(t, err)
-			expectedDigest := hex.EncodeToString(hash.Sum(nil))
+			expectedDigest := hex.EncodeToString(h.Sum(nil))
 
 			cs, err := adapter.ComputeChecksum(context.Background(), path, nil)
 			assert.Empty(t, err)

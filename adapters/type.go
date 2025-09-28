@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"time"
 
+	"cloud.google.com/go/storage"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/jlaffaye/ftp"
 )
@@ -140,4 +141,22 @@ type LocalAdapter Adapter[fs.FS, LocalWriteOptions, any, any]
 // Use S3Adapter to interact with AWS S3 buckets using the unified Adapter API.
 type S3Adapter Adapter[s3.Client, S3WriteConfig, S3PublicUrlConfig, any]
 
+// FTPAdapter is a type alias for the generic Adapter interface specialised for FTP operations.
+//
+// - TClient: *ftp.ServerConn (FTP client connection)
+// - TWriteConfig: FTPWriteConfig (options for writing files over FTP)
+// - TPublicUrlConfig: any (not applicable for FTP adapter)
+// - TTemporaryUrlConfig: any (not applicable for FTP adapter)
+//
+// Use FTPAdapter to interact with remote FTP servers using the unified Adapter API.
 type FTPAdapter Adapter[ftp.ServerConn, FTPWriteConfig, any, any]
+
+// GCSAdapter is a type alias for the generic Adapter interface specialised for Google Cloud Storage (GCS) operations.
+//
+// - TClient: *storage.BucketHandle (GCS bucket handle client)
+// - TWriteConfig: GCSWriteConfig (options for writing files to GCS)
+// - TPublicUrlConfig: *storage.SignedURLOptions (options for generating signed URLs)
+// - TTemporaryUrlConfig: any (not used for GCS adapter)
+//
+// Use GCSAdapter to interact with Google Cloud Storage buckets using the unified Adapter API.
+type GCSAdapter Adapter[storage.BucketHandle, GCSWriteConfig, *storage.SignedURLOptions, any]

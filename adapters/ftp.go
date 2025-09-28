@@ -56,6 +56,23 @@ func ensureFtpDirectory(client *ftp.ServerConn, filePath string) error {
 	return nil
 }
 
+// NewFTPAdapter creates a new FTP adapter instance using the provided context and URI.
+//
+// The function parses the URI, validates the scheme, and attempts to establish a connection
+// to the FTP server. It performs the connection and login in a goroutine, sending any errors
+// encountered to an error channel. If the connection is successful, the FTP client is closed
+// immediately after the check.
+//
+// Returns a new ftpadapter instance if successful, or an error if the URI is invalid or the
+// connection/login fails.
+//
+// Parameters:
+//   - ctx: Context for cancellation and timeout control.
+//   - uri: FTP URI string (e.g., "ftp://user:pass@host:port/path").
+//
+// Returns:
+//   - FTPAdapter: The initialized adapter instance.
+//   - error: Any error encountered during initialization.
 func NewFTPAdapter(ctx context.Context, uri string) (FTPAdapter, error) {
 	parsedUrl, err := url.Parse(uri)
 	if err != nil {
@@ -66,13 +83,12 @@ func NewFTPAdapter(ctx context.Context, uri string) (FTPAdapter, error) {
 
 	errChan := makeErrChan()
 	go func() {
+		defer close(errChan)
+
 		client, err := getFtpClient(ctx, parsedUrl)
 		errChan <- err
 		if client != nil {
-			err := client.Quit()
-			if err != nil {
-				errChan <- err
-			}
+			_ = client.Quit()
 		}
 	}()
 
@@ -109,6 +125,8 @@ func (a *ftpadapter) Copy(ctx context.Context, sourcePath string, destPath strin
 func (a *ftpadapter) Delete(ctx context.Context, path string, recurse bool) error {
 	errChan := makeErrChan()
 	go func() {
+		defer close(errChan)
+
 		client, err := getFtpClient(ctx, a.uri)
 		if err != nil {
 			errChan <- err
@@ -130,6 +148,9 @@ func (a *ftpadapter) Exists(ctx context.Context, path string) (bool, error) {
 	existsChan, errChan := makeValueErrChans[bool]()
 
 	go func() {
+		defer close(existsChan)
+		defer close(errChan)
+
 		client, err := getFtpClient(ctx, a.uri)
 		if err != nil {
 			errChan <- err
@@ -173,6 +194,9 @@ func (a *ftpadapter) LastModified(ctx context.Context, path string) (*time.Time,
 	modTimeChan, errChan := makeValueErrChans[*time.Time]()
 
 	go func() {
+		defer close(modTimeChan)
+		defer close(errChan)
+
 		client, err := getFtpClient(ctx, a.uri)
 		if err != nil {
 			errChan <- err
@@ -194,6 +218,9 @@ func (a *ftpadapter) LastModified(ctx context.Context, path string) (*time.Time,
 func (a *ftpadapter) ListContents(ctx context.Context, path string, recurse bool) ([]string, error) {
 	filesChan, errChan := makeValueErrChans[[]string]()
 	go func() {
+		defer close(filesChan)
+		defer close(errChan)
+
 		client, err := getFtpClient(ctx, a.uri)
 		if err != nil {
 			errChan <- err
@@ -208,7 +235,7 @@ func (a *ftpadapter) ListContents(ctx context.Context, path string, recurse bool
 			files := make([]string, 0)
 
 			for _, entry := range entries {
-				// Do not include symlinks
+				// Do not include symlinks or dot directories
 				if entry.Type == ftp.EntryTypeLink || entry.Name == "." || entry.Name == ".." {
 					continue
 				}
@@ -248,6 +275,8 @@ func (a *ftpadapter) MimeType(ctx context.Context, path string) (string, error) 
 func (a *ftpadapter) Move(ctx context.Context, sourcePath string, destPath string) error {
 	errChan := makeErrChan()
 	go func() {
+		defer close(errChan)
+
 		client, err := getFtpClient(ctx, a.uri)
 		if err != nil {
 			errChan <- err
@@ -270,6 +299,9 @@ func (a *ftpadapter) Read(ctx context.Context, path string) ([]byte, error) {
 	contentChan, errChan := makeValueErrChans[[]byte]()
 
 	go func() {
+		defer close(contentChan)
+		defer close(errChan)
+
 		client, err := getFtpClient(ctx, a.uri)
 		if err != nil {
 			errChan <- err
@@ -303,6 +335,9 @@ func (a *ftpadapter) Size(ctx context.Context, path string) (uint, error) {
 	sizeChan, errChan := makeValueErrChans[uint]()
 
 	go func() {
+		defer close(sizeChan)
+		defer close(errChan)
+
 		client, err := getFtpClient(ctx, a.uri)
 		if err != nil {
 			errChan <- err
@@ -333,6 +368,8 @@ func (a *ftpadapter) Write(ctx context.Context, path string, content []byte, con
 	}
 
 	go func() {
+		defer close(errChan)
+
 		client, err := getFtpClient(ctx, a.uri)
 		if err != nil {
 			errChan <- err
