@@ -3,6 +3,7 @@ variables:
 
 # Linux jobs (default GitLab runners)
 linux_tests:
+  # noinspection SpellCheckingInspection
   before_script:
     - apt-get update -qq
     - apt-get install -y proftpd-basic ftp
@@ -10,8 +11,9 @@ linux_tests:
     - useradd -m -s /bin/bash gofsx
     - echo "gofsx:gofsx" | chpasswd
     - service proftpd start
+    - tmpfile=$(mktemp) && base64 --decode "$GOOGLE_APPLICATION_CREDENTIALS" > "$tmpfile" && mv "$tmpfile" "$GOOGLE_APPLICATION_CREDENTIALS"
   script:
-    - go test -v -timeout 10m ./...
+    - go test -v -timeout 15m ./...
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"

@@ -85,13 +85,12 @@ err := gofsx.CopyBetweenAdapter(ctx, srcAdapter, "foo.txt", dstAdapter, "bar.txt
 err := gofsx.MoveBetweenAdapter(ctx, srcAdapter, "foo.txt", dstAdapter, "bar.txt", &dstAdapterWriteConfig)
 ```
 
-## Roadmap
+## Adapters
 - [x] Local adapter
 - [x] S3 adapter
 - [x] FTP adapter
-- [ ] Google Cloud Storage adapter
+- [x] Google Cloud Storage adapter
 - [ ] Azure Blob Storage adapter
-- [ ] More features and docs
 
 ## Contributing
 
