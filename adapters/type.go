@@ -140,4 +140,12 @@ type LocalAdapter Adapter[fs.FS, LocalWriteOptions, any, any]
 // Use S3Adapter to interact with AWS S3 buckets using the unified Adapter API.
 type S3Adapter Adapter[s3.Client, S3WriteConfig, S3PublicUrlConfig, any]
 
+// FTPAdapter is a type alias for the generic Adapter interface specialised for FTP operations.
+//
+// - TClient: *ftp.ServerConn (FTP client connection)
+// - TWriteConfig: FTPWriteConfig (options for writing files over FTP)
+// - TPublicUrlConfig: any (not applicable for FTP adapter)
+// - TTemporaryUrlConfig: any (not applicable for FTP adapter)
+//
+// Use FTPAdapter to interact with remote FTP servers using the unified Adapter API.
 type FTPAdapter Adapter[ftp.ServerConn, FTPWriteConfig, any, any]

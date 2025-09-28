@@ -61,9 +61,24 @@ type S3WriteConfig struct {
 	RetentionLockMode types.ObjectLockMode
 }
 
-// NewS3Adapter creates a new S3 adapter for the given AWS config and bucket.
-// Optionally, a custom visibility-to-ACL mapping can be provided. If nil, defaults are used.
-// Returns an Adapter for S3 operations, or an error if the bucket does not exist or is inaccessible.
+// NewS3Adapter creates a new S3 adapter for the given AWS configuration and bucket name.
+//
+// This function initializes an S3 client using the provided AWS config, then checks if the specified
+// bucket exists and is accessible by performing a HeadBucket request. If the bucket is not accessible,
+// an error is returned.
+//
+// Optionally, a custom mapping from visibility modes to S3 canned ACLs can be provided via the
+// `visibility` parameter. If nil, default mappings for public and private visibility are used.
+//
+// Parameters:
+//   - ctx: Context for cancellation and timeout control.
+//   - cfg: AWS configuration object.
+//   - bucketName: Name of the S3 bucket to operate on.
+//   - visibility: Optional map of VisibilityMode to types.ObjectCannedACL. If nil, defaults are used.
+//
+// Returns:
+//   - S3Adapter: The initialized adapter instance for S3 operations.
+//   - error: Any error encountered during initialization or bucket validation.
 func NewS3Adapter(ctx context.Context, cfg aws.Config, bucketName string, visibility map[VisibilityMode]types.ObjectCannedACL) (S3Adapter, error) {
 	client := s3.NewFromConfig(cfg)
 	errChan := makeErrChan()
@@ -80,9 +95,6 @@ func NewS3Adapter(ctx context.Context, cfg aws.Config, bucketName string, visibi
 		return nil, err
 	}
 
-	// if len(response.Buckets) == 0 || *response.Buckets[0].Name != bucketName {
-	// 	return nil, errors.New("bucket does not exist")
-	// }
 	if visibility == nil {
 		visibility = map[VisibilityMode]types.ObjectCannedACL{
 			VisibilityPrivate: types.ObjectCannedACLPrivate,
@@ -292,11 +304,11 @@ func (a *s3adapter) MimeType(ctx context.Context, path string) (string, error) {
 		} else if response.ContentType != nil {
 			mimeChan <- *response.ContentType
 		} else {
-			bytes, err := a.Read(ctx, path)
+			content, err := a.Read(ctx, path)
 			if err != nil {
 				errChan <- err
 			}
-			mime := mimetype.Detect(bytes)
+			mime := mimetype.Detect(content)
 			if mime == nil {
 				errChan <- errors.New("mime-type could not be found")
 			} else {
@@ -328,11 +340,11 @@ func (a *s3adapter) Read(ctx context.Context, path string) ([]byte, error) {
 		if err != nil {
 			errChan <- err
 		} else {
-			bytes, err := io.ReadAll(response.Body)
+			content, err := io.ReadAll(response.Body)
 			if err != nil {
 				errChan <- err
 			} else {
-				contentChan <- bytes
+				contentChan <- content
 			}
 		}
 	}()
@@ -362,11 +374,11 @@ func (a *s3adapter) Size(ctx context.Context, path string) (uint, error) {
 		} else if response.ContentLength != nil {
 			sizeChan <- uint(*response.ContentLength)
 		} else {
-			bytes, err := a.Read(ctx, path)
+			content, err := a.Read(ctx, path)
 			if err != nil {
 				errChan <- err
 			} else {
-				sizeChan <- uint(len(bytes))
+				sizeChan <- uint(len(content))
 			}
 		}
 	}()
@@ -557,7 +569,7 @@ func (a *s3adapter) ComputeChecksum(ctx context.Context, path string, hash hash.
 	return waitForValueOrErr(ctx, csChan, errChan)
 }
 
-func (s *s3adapter) Visibility(ctx context.Context, path string) (VisibilityMode, error) {
+func (a *s3adapter) Visibility(ctx context.Context, path string) (VisibilityMode, error) {
 	visChan, errChan := makeValueErrChans[VisibilityMode]()
 
 	s3Key, versionId, err := validateAndParseS3Path(path)
@@ -569,8 +581,8 @@ func (s *s3adapter) Visibility(ctx context.Context, path string) (VisibilityMode
 		defer close(errChan)
 		defer close(visChan)
 
-		objAcl, err := s.client.GetObjectAcl(ctx, &s3.GetObjectAclInput{
-			Bucket:    aws.String(s.bucketName),
+		objAcl, err := a.client.GetObjectAcl(ctx, &s3.GetObjectAclInput{
+			Bucket:    aws.String(a.bucketName),
 			Key:       s3Key,
 			VersionId: versionId,
 		})

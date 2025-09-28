@@ -395,18 +395,18 @@ func TestS3Adapter(t *testing.T) {
 		})
 
 		t.Run("should compute checksum for using provided hasher for existing object without providing version id", func(t *testing.T) {
-			hashes := map[string]hash.Hash{
+			hashers := map[string]hash.Hash{
 				"sha1":   sha1.New(),
 				"sha256": sha256.New(),
 				"md5":    md5.New(),
 			}
 
-			for name, hash := range hashes {
-				hash.Write([]byte("hello world"))
-				digest := hex.EncodeToString(hash.Sum(nil))
-				hash.Reset()
+			for name, hasher := range hashers {
+				hasher.Write([]byte("hello world"))
+				digest := hex.EncodeToString(hasher.Sum(nil))
+				hasher.Reset()
 
-				checksum, err := adapter.ComputeChecksum(context.Background(), key, hash)
+				checksum, err := adapter.ComputeChecksum(context.Background(), key, hasher)
 				assert.Empty(t, err)
 				assert.Equal(t, digest, checksum, fmt.Sprintf("failed for %s hasher", name))
 			}
@@ -414,18 +414,18 @@ func TestS3Adapter(t *testing.T) {
 		})
 
 		t.Run("should compute checksum for using provided hasher for existing object with version id", func(t *testing.T) {
-			hashes := map[string]hash.Hash{
+			hashers := map[string]hash.Hash{
 				"sha1":   sha1.New(),
 				"sha256": sha256.New(),
 				"md5":    md5.New(),
 			}
 
-			for name, hash := range hashes {
-				hash.Write([]byte("hello world"))
-				digest := hex.EncodeToString(hash.Sum(nil))
-				hash.Reset()
+			for name, hasher := range hashers {
+				hasher.Write([]byte("hello world"))
+				digest := hex.EncodeToString(hasher.Sum(nil))
+				hasher.Reset()
 
-				checksum, err := adapter.ComputeChecksum(context.Background(), key+"?"+adapters.VersionIdKey+"="+versionId, hash)
+				checksum, err := adapter.ComputeChecksum(context.Background(), key+"?"+adapters.VersionIdKey+"="+versionId, hasher)
 				assert.Empty(t, err)
 				assert.Equal(t, digest, checksum, fmt.Sprintf("failed for %s hasher", name))
 			}
@@ -890,10 +890,21 @@ func TestS3Adapter(t *testing.T) {
 	t.Run("MimeType", func(t *testing.T) {
 		key, oldVersionId := setupObject(t, adapter, nil)
 		pdfResponse, err := http.Get("https://pdfobject.com/pdf/sample.pdf")
-		assert.Empty(t, err)
+		if err != nil {
+			t.Error(err)
+			t.Fail()
+			return
+		}
+		//goland:noinspection GoUnhandledErrorResult
+		defer pdfResponse.Body.Close()
+
 		pdfBytes, err := io.ReadAll(pdfResponse.Body)
-		assert.Empty(t, err)
-		adapter.Write(context.Background(), key, pdfBytes, nil)
+		if err != nil {
+			t.Error(err)
+			t.Fail()
+			return
+		}
+		_ = adapter.Write(context.Background(), key, pdfBytes, nil)
 
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			mimeType, err := adapter.MimeType(context.Background(), "")
