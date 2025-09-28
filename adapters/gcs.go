@@ -51,6 +51,30 @@ type GCSWriteConfig struct {
 	Metadata map[string]string
 }
 
+// NewGCSAdapter initialises and returns a new GCSAdapter for interacting with a
+// Google Cloud Storage bucket.
+//
+// It establishes a connection to the specified bucket using either the provided
+// Google credentials or the default Application Default Credentials (ADC).
+//
+// Parameters:
+//   - ctx: Context used to control cancellation and timeouts for API requests.
+//   - credentials: Optional Google Cloud credentials. If nil, ADC will be used
+//     (e.g., via GOOGLE_APPLICATION_CREDENTIALS or gcloud CLI authentication).
+//   - bucketName: The name of the target GCS bucket.
+//   - visibility: An optional mapping between internal VisibilityMode values
+//     and GCS ACL strings (e.g., "private", "publicRead").
+//
+// Returns:
+//   - GCSAdapter: An adapter wrapping the bucket handle with visibility/ACL
+//     mappings.
+//   - error: An error if the bucket cannot be accessed, the credentials are
+//     invalid, or client initialisation fails.
+//
+// Default behaviour:
+//   - If no visibility map is provided, the adapter uses a default mapping
+//     between private/public visibility and GCS ACLs.
+//   - Bucket existence is verified during initialisation via BucketHandle.Attrs.
 func NewGCSAdapter(ctx context.Context, credentials *google.Credentials, bucketName string, visibility map[VisibilityMode]string) (GCSAdapter, error) {
 	handleChan, errChan := makeValueErrChans[*storage.BucketHandle]()
 	aclToVis := make(map[string]VisibilityMode)
