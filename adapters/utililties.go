@@ -56,3 +56,23 @@ func waitForErr(ctx context.Context, errChan chan error) (err error) {
 	}
 	return
 }
+
+// validateVisibilityMode checks whether the provided VisibilityMode is valid.
+//
+// It returns true if `vis` is either VisibilityPublic or VisibilityPrivate,
+// and false otherwise. This ensures that only supported visibility modes are
+// accepted for further processing.
+//
+// Parameters:
+//   - vis: The visibility mode to validate.
+//
+// Returns:
+//   - bool: true if `vis` is valid, false otherwise.
+func validateVisibilityMode(vis VisibilityMode) bool {
+	switch vis {
+	case VisibilityPublic, VisibilityPrivate:
+		return true
+	default:
+		return false
+	}
+}

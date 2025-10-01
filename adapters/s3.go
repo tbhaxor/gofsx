@@ -416,6 +416,8 @@ func (a *s3adapter) WriteStream(ctx context.Context, path string, stream io.Read
 	}
 	if config.Visibility == "" {
 		config.Visibility = VisibilityPublic
+	} else if !validateVisibilityMode(config.Visibility) {
+		return ErrInvalidVisibilityMode
 	}
 	if config.RetainUntil == nil {
 		config.RetentionLockMode = ""
@@ -625,9 +627,8 @@ func (a *s3adapter) Visibility(ctx context.Context, path string) (VisibilityMode
 func (a *s3adapter) SetVisibility(ctx context.Context, path string, visibility VisibilityMode) error {
 	errChan := makeErrChan()
 
-	objAcl, ok := a.visibilityToACL[visibility]
-	if !ok {
-		return errors.New("unsupported visibility mode")
+	if !validateVisibilityMode(visibility) {
+		return ErrInvalidVisibilityMode
 	}
 
 	s3Key, versionId, err := validateAndParseS3Path(path)
@@ -641,7 +642,7 @@ func (a *s3adapter) SetVisibility(ctx context.Context, path string, visibility V
 		_, err := a.client.PutObjectAcl(ctx, &s3.PutObjectAclInput{
 			Bucket:    aws.String(a.bucketName),
 			Key:       s3Key,
-			ACL:       objAcl,
+			ACL:       a.visibilityToACL[visibility],
 			VersionId: versionId,
 		})
 		errChan <- err

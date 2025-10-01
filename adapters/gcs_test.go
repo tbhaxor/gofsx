@@ -202,7 +202,13 @@ func TestGCSAdapter(t *testing.T) {
 			assert.Equal(t, string(adapters.GCSObjectRetainUnlocked), attrs.Retention.Mode)
 			assert.Equal(t, "world", attrs.Metadata["hello"])
 			assert.Equal(t, adapters.VisibilityPublic, vis)
+		})
 
+		t.Run("should return error when visibility mode is invalid", func(t *testing.T) {
+			err := adapter.Write(context.Background(), randomKey(), []byte("hello"), &adapters.GCSWriteConfig{
+				Visibility: adapters.VisibilityMode(randomKey()),
+			})
+			assert.ErrorIs(t, err, adapters.ErrInvalidVisibilityMode)
 		})
 	})
 
@@ -306,6 +312,13 @@ func TestGCSAdapter(t *testing.T) {
 
 		t.Run("should return error when stream is nil", func(t *testing.T) {
 			assert.ErrorIs(t, adapter.WriteStream(context.Background(), randomKey(), nil, nil), adapters.ErrNilReader)
+		})
+
+		t.Run("should return error when visibility mode is invalid", func(t *testing.T) {
+			err := adapter.WriteStream(context.Background(), randomKey(), strings.NewReader("hello"), &adapters.GCSWriteConfig{
+				Visibility: adapters.VisibilityMode(randomKey()),
+			})
+			assert.ErrorIs(t, err, adapters.ErrInvalidVisibilityMode)
 		})
 	})
 
@@ -424,9 +437,7 @@ func TestGCSAdapter(t *testing.T) {
 		})
 
 		t.Run("should return error when invalid visibility mode is sent", func(t *testing.T) {
-			visMode := adapters.VisibilityMode(randomKey())
-
-			assert.EqualError(t, adapter.SetVisibility(context.Background(), randomKey(), visMode), fmt.Sprintf("invalid visibility '%s'", visMode))
+			assert.ErrorIs(t, adapter.SetVisibility(context.Background(), randomKey(), adapters.VisibilityMode(randomKey())), adapters.ErrInvalidVisibilityMode)
 		})
 
 		t.Run("should return error when object does not exist", func(t *testing.T) {
@@ -487,6 +498,11 @@ func TestGCSAdapter(t *testing.T) {
 			assert.Equal(t, adapters.VisibilityPrivate, vis)
 			vis, _ = adapter.Visibility(context.Background(), key+"?"+adapters.VersionIdKey+"="+olderVersion)
 			assert.Equal(t, adapters.VisibilityPublic, vis)
+		})
+
+		t.Run("should return error when visibility mode is invalid", func(t *testing.T) {
+			err := adapter.SetVisibility(context.Background(), randomKey(), adapters.VisibilityMode(randomKey()))
+			assert.ErrorIs(t, err, adapters.ErrInvalidVisibilityMode)
 		})
 	})
 

@@ -14,7 +14,8 @@ import (
 )
 
 var (
-	ErrNilReader = errors.New("read stream is required")
+	ErrNilReader             = errors.New("read stream is required")
+	ErrInvalidVisibilityMode = errors.New("invalid visibility mode")
 )
 
 // VersionIdKey is a standard metadata key used to pass the version ID along with key.
