@@ -6,6 +6,8 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"net/http"
+	"net/url"
 	"time"
 
 	"cloud.google.com/go/storage"
@@ -17,6 +19,17 @@ var (
 	ErrNilReader             = errors.New("read stream is required")
 	ErrInvalidVisibilityMode = errors.New("invalid visibility mode")
 )
+
+// gofsxurl is a simple container that combines a parsed URL with
+// associated HTTP headers. It is used to represent a resource
+// location along with its metadata, such as custom request headers
+// that may be needed when accessing the resource.
+//
+//goland:noinspection SpellCheckingInspection
+type gofsxurl struct {
+	url     *url.URL    // The parsed URL of the resource
+	headers http.Header // HTTP headers associated with the resource
+}
 
 // VersionIdKey is a standard metadata key used to pass the version ID along with key.
 // This is useful for adapters that support versioned files (e.g., S3, GCS, etc).
@@ -109,11 +122,11 @@ type Adapter[TClient any, TWriteConfig any, TPublicUrlConfig any, TTemporaryUrlC
 
 	// GetPublicUrl returns a publicly accessible URL for the given path.
 	// The URL may depend on the storage provider and configuration.
-	GetPublicUrl(ctx context.Context, path string, config TPublicUrlConfig) (string, error)
+	GetPublicUrl(ctx context.Context, path string, config TPublicUrlConfig) (*url.URL, http.Header, error)
 
 	// GetTemporaryUrl returns a signed, time-limited URL for the given path.
 	// This is typically used to grant temporary access to a resource.
-	GetTemporaryUrl(ctx context.Context, path string, config TTemporaryUrlConfig) (string, error)
+	GetTemporaryUrl(ctx context.Context, path string, config TTemporaryUrlConfig) (*url.URL, http.Header, error)
 
 	// ListContents lists the contents of the directory at the given path.
 	// If recurse is true, it performs a recursive listing of subdirectories.

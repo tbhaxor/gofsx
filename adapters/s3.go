@@ -453,12 +453,12 @@ func (a *s3adapter) GetClient() *s3.Client {
 	return a.client
 }
 
-func (a *s3adapter) GetPublicUrl(ctx context.Context, path string, config S3PublicUrlConfig) (string, error) {
-	urlChan, errChan := makeValueErrChans[string]()
+func (a *s3adapter) GetPublicUrl(ctx context.Context, path string, config S3PublicUrlConfig) (*url.URL, http.Header, error) {
+	urlChan, errChan := makeValueErrChans[gofsxurl]()
 
 	s3Key, versionId, err := validateAndParseS3Path(path)
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
 	options := make([]func(*s3.PresignOptions), 0)
 	if config.Expiry != nil && time.Until(*config.Expiry) > 0 {
@@ -483,10 +483,11 @@ func (a *s3adapter) GetPublicUrl(ctx context.Context, path string, config S3Publ
 			)
 			if err != nil {
 				errChan <- err
+			} else if parsedUrl, err := url.Parse(response.URL); err != nil {
+				errChan <- err
 			} else {
-				urlChan <- response.URL
+				urlChan <- gofsxurl{url: parsedUrl, headers: response.SignedHeader}
 			}
-
 		case http.MethodPut:
 			response, err := presignClient.PresignPutObject(ctx,
 				&s3.PutObjectInput{
@@ -497,19 +498,25 @@ func (a *s3adapter) GetPublicUrl(ctx context.Context, path string, config S3Publ
 			)
 			if err != nil {
 				errChan <- err
+			} else if parsedUrl, err := url.Parse(response.URL); err != nil {
+				errChan <- err
 			} else {
-				urlChan <- response.URL
+				urlChan <- gofsxurl{url: parsedUrl, headers: response.SignedHeader}
 			}
 		default:
 			errChan <- fmt.Errorf("method %s not supported", config.Method)
 		}
 	}()
 
-	return waitForValueOrErr(ctx, urlChan, errChan)
+	if signedUrl, err := waitForValueOrErr(ctx, urlChan, errChan); err != nil {
+		return nil, nil, err
+	} else {
+		return signedUrl.url, signedUrl.headers, nil
+	}
 }
 
-func (a *s3adapter) GetTemporaryUrl(_ context.Context, _ string, _ any) (string, error) {
-	return "", errors.New("use GetPublicUrl instead")
+func (a *s3adapter) GetTemporaryUrl(_ context.Context, _ string, _ any) (*url.URL, http.Header, error) {
+	return nil, nil, errors.New("use GetPublicUrl instead")
 }
 
 func (a *s3adapter) Copy(ctx context.Context, sourcePath string, destPath string) error {

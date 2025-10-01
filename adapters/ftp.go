@@ -8,6 +8,7 @@ import (
 	"errors"
 	"hash"
 	"io"
+	"net/http"
 	"net/textproto"
 	"net/url"
 	p "path"
@@ -205,12 +206,12 @@ func (a *ftpadapter) GetClient() *ftp.ServerConn {
 	return client
 }
 
-func (a *ftpadapter) GetPublicUrl(_ context.Context, _ string, _ any) (string, error) {
-	return "", errors.ErrUnsupported
+func (a *ftpadapter) GetPublicUrl(_ context.Context, _ string, _ any) (*url.URL, http.Header, error) {
+	return nil, nil, errors.ErrUnsupported
 }
 
-func (a *ftpadapter) GetTemporaryUrl(_ context.Context, _ string, _ any) (string, error) {
-	return "", errors.ErrUnsupported
+func (a *ftpadapter) GetTemporaryUrl(_ context.Context, _ string, _ any) (*url.URL, http.Header, error) {
+	return nil, nil, errors.ErrUnsupported
 }
 
 func (a *ftpadapter) LastModified(ctx context.Context, path string) (*time.Time, error) {

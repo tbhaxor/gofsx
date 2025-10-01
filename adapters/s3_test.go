@@ -12,7 +12,6 @@ import (
 	"math"
 	"math/rand"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -531,8 +530,9 @@ func TestS3Adapter(t *testing.T) {
 
 	t.Run("GetTemporaryUrl", func(t *testing.T) {
 		t.Run("should always return error", func(t *testing.T) {
-			tmpUrl, err := adapter.GetTemporaryUrl(context.Background(), randomKey(), nil)
+			tmpUrl, httpHeaders, err := adapter.GetTemporaryUrl(context.Background(), randomKey(), nil)
 			assert.Empty(t, tmpUrl)
+			assert.Empty(t, httpHeaders)
 			assert.EqualError(t, err, "use GetPublicUrl instead")
 		})
 	})
@@ -543,86 +543,82 @@ func TestS3Adapter(t *testing.T) {
 		})
 
 		t.Run("should return error for invalid method", func(t *testing.T) {
-			pubUrl, err := adapter.GetPublicUrl(context.Background(), key, adapters.S3PublicUrlConfig{
+			pubUrl, httpHeaders, err := adapter.GetPublicUrl(context.Background(), key, adapters.S3PublicUrlConfig{
 				Method: http.MethodPost,
 			})
 			assert.Empty(t, pubUrl)
+			assert.Empty(t, httpHeaders)
 			assert.EqualError(t, err, "method POST not supported")
 		})
 
 		t.Run("should accept version id in the GET method", func(t *testing.T) {
-			pubUrl, err := adapter.GetPublicUrl(context.Background(), key+"?"+adapters.VersionIdKey+"="+versionId, adapters.S3PublicUrlConfig{
+			pubUrl, httpHeaders, err := adapter.GetPublicUrl(context.Background(), key+"?"+adapters.VersionIdKey+"="+versionId, adapters.S3PublicUrlConfig{
 				Method: http.MethodGet,
 			})
+			assert.NotEmpty(t, httpHeaders)
 			assert.Empty(t, err)
-			parsedUrl, err := url.Parse(pubUrl)
-			assert.Empty(t, err)
-			assert.Equal(t, versionId, parsedUrl.Query().Get("versionId"))
+			assert.Equal(t, versionId, pubUrl.Query().Get("versionId"))
 
-			pubUrl, err = adapter.GetPublicUrl(context.Background(), key+"?"+adapters.VersionIdKey+"="+versionId, adapters.S3PublicUrlConfig{
+			pubUrl, httpHeaders, err = adapter.GetPublicUrl(context.Background(), key+"?"+adapters.VersionIdKey+"="+versionId, adapters.S3PublicUrlConfig{
 				Method: http.MethodPut,
 			})
+			assert.NotEmpty(t, httpHeaders)
 			assert.Empty(t, err)
-			parsedUrl, err = url.Parse(pubUrl)
-			assert.Empty(t, err)
-			assert.False(t, parsedUrl.Query().Has("versionId"))
+			assert.False(t, pubUrl.Query().Has("versionId"))
 		})
 
 		t.Run("should return GET presigned url for existing", func(t *testing.T) {
-			pubUrl, err := adapter.GetPublicUrl(context.Background(), key, adapters.S3PublicUrlConfig{
+			pubUrl, httpHeaders, err := adapter.GetPublicUrl(context.Background(), key, adapters.S3PublicUrlConfig{
 				Method: http.MethodGet,
 			})
 			assert.Empty(t, err)
-			parsedUrl, err := url.Parse(pubUrl)
-			assert.Empty(t, err)
-			assert.Equal(t, fmt.Sprintf("%s.s3.%s.amazonaws.com", *awsTestBucket, cfg.Region), parsedUrl.Hostname())
+			assert.NotEmpty(t, httpHeaders)
+			assert.Equal(t, fmt.Sprintf("%s.s3.%s.amazonaws.com", *awsTestBucket, cfg.Region), pubUrl.Hostname())
 			awsCreds, _ := cfg.Credentials.Retrieve(context.Background())
-			assert.Equal(t, key, parsedUrl.Path[1:])
-			assert.Equal(t, "900", parsedUrl.Query().Get("X-Amz-Expires"))
-			assert.Equal(t, "AWS4-HMAC-SHA256", parsedUrl.Query().Get("X-Amz-Algorithm"))
-			assert.Equal(t, "ENABLED", parsedUrl.Query().Get("X-Amz-Checksum-Mode"))
-			assert.Equal(t, "GetObject", parsedUrl.Query().Get("x-id"))
-			assert.Regexp(t, "^"+awsCreds.AccessKeyID+"/\\d+/"+cfg.Region, parsedUrl.Query().Get("X-Amz-Credential"))
+			assert.Equal(t, key, pubUrl.Path[1:])
+			assert.Equal(t, "900", pubUrl.Query().Get("X-Amz-Expires"))
+			assert.Equal(t, "AWS4-HMAC-SHA256", pubUrl.Query().Get("X-Amz-Algorithm"))
+			assert.Equal(t, "ENABLED", pubUrl.Query().Get("X-Amz-Checksum-Mode"))
+			assert.Equal(t, "GetObject", pubUrl.Query().Get("x-id"))
+			assert.Regexp(t, "^"+awsCreds.AccessKeyID+"/\\d+/"+cfg.Region, pubUrl.Query().Get("X-Amz-Credential"))
 		})
 
 		t.Run("should accept custom expiry time works with any method", func(t *testing.T) {
-			pubUrl, err := adapter.GetPublicUrl(context.Background(), key, adapters.S3PublicUrlConfig{
+			pubUrl, httpHeaders, err := adapter.GetPublicUrl(context.Background(), key, adapters.S3PublicUrlConfig{
 				Method: http.MethodGet,
 				Expiry: aws.Time(time.Now().Add(20 * time.Minute)),
 			})
+			assert.NotEmpty(t, httpHeaders)
 			assert.Empty(t, err)
-			parsedUrl, err := url.Parse(pubUrl)
-			assert.Empty(t, err)
-			assert.Equal(t, strconv.Itoa(20*60-1), parsedUrl.Query().Get("X-Amz-Expires"))
+			assert.Equal(t, strconv.Itoa(20*60-1), pubUrl.Query().Get("X-Amz-Expires"))
 		})
 
 		t.Run("should not accept expiry if its in the past", func(t *testing.T) {
-			pubUrl, err := adapter.GetPublicUrl(context.Background(), key, adapters.S3PublicUrlConfig{
+			pubUrl, httpHeaders, err := adapter.GetPublicUrl(context.Background(), key, adapters.S3PublicUrlConfig{
 				Method: http.MethodGet,
 				Expiry: aws.Time(time.Now().Add(-20 * time.Minute)),
 			})
 			assert.Empty(t, err)
-			parsedUrl, err := url.Parse(pubUrl)
+			assert.NotEmpty(t, httpHeaders)
 			assert.Empty(t, err)
-			assert.Equal(t, "900", parsedUrl.Query().Get("X-Amz-Expires"))
+			assert.Equal(t, "900", pubUrl.Query().Get("X-Amz-Expires"))
 		})
 
 		t.Run("should return PUT presigned url for existing", func(t *testing.T) {
 			key := randomKey()
-			pubUrl, err := adapter.GetPublicUrl(context.Background(), key, adapters.S3PublicUrlConfig{
+			pubUrl, httpHeaders, err := adapter.GetPublicUrl(context.Background(), key, adapters.S3PublicUrlConfig{
 				Method: http.MethodPut,
 			})
+			assert.NotEmpty(t, httpHeaders)
 			assert.Empty(t, err)
-			parsedUrl, err := url.Parse(pubUrl)
-			assert.Empty(t, err)
-			assert.Equal(t, fmt.Sprintf("%s.s3.%s.amazonaws.com", *awsTestBucket, cfg.Region), parsedUrl.Hostname())
-			awsCreds, _ := cfg.Credentials.Retrieve(context.Background())
-			assert.Equal(t, key, parsedUrl.Path[1:])
-			assert.Equal(t, "900", parsedUrl.Query().Get("X-Amz-Expires"))
-			assert.Equal(t, "AWS4-HMAC-SHA256", parsedUrl.Query().Get("X-Amz-Algorithm"))
-			assert.False(t, parsedUrl.Query().Has("X-Amz-Checksum-Mode"))
-			assert.Equal(t, "PutObject", parsedUrl.Query().Get("x-id"))
-			assert.Regexp(t, "^"+awsCreds.AccessKeyID+"/\\d+/"+cfg.Region, parsedUrl.Query().Get("X-Amz-Credential"))
+			assert.Equal(t, fmt.Sprintf("%s.s3.%s.amazonaws.com", *awsTestBucket, cfg.Region), pubUrl.Hostname())
+			awsCredentials, _ := cfg.Credentials.Retrieve(context.Background())
+			assert.Equal(t, key, pubUrl.Path[1:])
+			assert.Equal(t, "900", pubUrl.Query().Get("X-Amz-Expires"))
+			assert.Equal(t, "AWS4-HMAC-SHA256", pubUrl.Query().Get("X-Amz-Algorithm"))
+			assert.False(t, pubUrl.Query().Has("X-Amz-Checksum-Mode"))
+			assert.Equal(t, "PutObject", pubUrl.Query().Get("x-id"))
+			assert.Regexp(t, "^"+awsCredentials.AccessKeyID+"/\\d+/"+cfg.Region, pubUrl.Query().Get("X-Amz-Credential"))
 		})
 	})
 

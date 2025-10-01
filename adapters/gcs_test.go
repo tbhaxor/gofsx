@@ -12,7 +12,6 @@ import (
 	"io"
 	"math/rand"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -859,8 +858,9 @@ func TestGCSAdapter(t *testing.T) {
 
 	t.Run("GetTemporaryUrl", func(t *testing.T) {
 		t.Run("should return unsupported error", func(t *testing.T) {
-			tempUrl, err := adapter.GetTemporaryUrl(context.Background(), randomKey(), nil)
+			tempUrl, httpHeaders, err := adapter.GetTemporaryUrl(context.Background(), randomKey(), nil)
 			assert.Empty(t, tempUrl)
+			assert.Empty(t, httpHeaders)
 			assert.ErrorIs(t, err, errors.ErrUnsupported)
 		})
 	})
@@ -871,32 +871,33 @@ func TestGCSAdapter(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
 			defer cancel()
 
-			publicUrl, err := adapter.GetPublicUrl(ctx, key, nil)
+			publicUrl, httpHeaders, err := adapter.GetPublicUrl(ctx, key, nil)
 			assert.Empty(t, publicUrl)
+			assert.Empty(t, httpHeaders)
 			assert.ErrorIs(t, err, context.DeadlineExceeded)
 		})
 
 		t.Run("should use default values when config is nil or empty struct", func(t *testing.T) {
 			key := randomKey()
-			publicUrl, err := adapter.GetPublicUrl(context.Background(), key, nil)
+			publicUrl, httpHeaders, err := adapter.GetPublicUrl(context.Background(), key, nil)
 			assert.Empty(t, err)
-			parsedPublicUrl, _ := url.Parse(publicUrl)
-			query := parsedPublicUrl.Query()
-			assert.Equal(t, "https", parsedPublicUrl.Scheme)
-			assert.Equal(t, "storage.googleapis.com", parsedPublicUrl.Host)
-			assert.Equal(t, "/gofsx-testing/"+key, parsedPublicUrl.Path)
+			assert.Empty(t, httpHeaders)
+			query := publicUrl.Query()
+			assert.Equal(t, "https", publicUrl.Scheme)
+			assert.Equal(t, "storage.googleapis.com", publicUrl.Host)
+			assert.Equal(t, "/gofsx-testing/"+key, publicUrl.Path)
 			assert.Len(t, query, 3)
 			assert.True(t, query.Has("Expires"))
 			assert.True(t, query.Has("GoogleAccessId"))
 			assert.True(t, query.Has("Signature"))
 
-			publicUrl, err = adapter.GetPublicUrl(context.Background(), key, &storage.SignedURLOptions{})
+			publicUrl, httpHeaders, err = adapter.GetPublicUrl(context.Background(), key, &storage.SignedURLOptions{})
 			assert.Empty(t, err)
-			parsedPublicUrl, _ = url.Parse(publicUrl)
-			query = parsedPublicUrl.Query()
-			assert.Equal(t, "https", parsedPublicUrl.Scheme)
-			assert.Equal(t, "storage.googleapis.com", parsedPublicUrl.Host)
-			assert.Equal(t, "/gofsx-testing/"+key, parsedPublicUrl.Path)
+			assert.Empty(t, httpHeaders)
+			query = publicUrl.Query()
+			assert.Equal(t, "https", publicUrl.Scheme)
+			assert.Equal(t, "storage.googleapis.com", publicUrl.Host)
+			assert.Equal(t, "/gofsx-testing/"+key, publicUrl.Path)
 			assert.Len(t, query, 3)
 			assert.True(t, query.Has("Expires"))
 			assert.True(t, query.Has("GoogleAccessId"))
@@ -904,27 +905,28 @@ func TestGCSAdapter(t *testing.T) {
 		})
 
 		t.Run("should return error for invalid signed options", func(t *testing.T) {
-			publicUrl, err := adapter.GetPublicUrl(context.Background(), randomKey(), &storage.SignedURLOptions{
+			publicUrl, httpHeaders, err := adapter.GetPublicUrl(context.Background(), randomKey(), &storage.SignedURLOptions{
 				Method:  randomKey(),
 				Expires: time.Now(),
 			})
 			assert.Empty(t, publicUrl)
+			assert.Empty(t, httpHeaders)
 			assert.NotEmpty(t, err)
 		})
 
 		t.Run("should return signed public url for key with PUT method", func(t *testing.T) {
 			key := randomKey()
 			expiresTime := time.Now().Add(20 * time.Minute)
-			publicUrl, err := adapter.GetPublicUrl(context.Background(), key, &storage.SignedURLOptions{
+			publicUrl, httpHeaders, err := adapter.GetPublicUrl(context.Background(), key, &storage.SignedURLOptions{
 				Method:  http.MethodPut,
 				Expires: expiresTime,
 			})
+			assert.Empty(t, httpHeaders)
 			assert.Empty(t, err)
-			parsedPublicUrl, _ := url.Parse(publicUrl)
-			query := parsedPublicUrl.Query()
-			assert.Equal(t, "https", parsedPublicUrl.Scheme)
-			assert.Equal(t, "storage.googleapis.com", parsedPublicUrl.Host)
-			assert.Equal(t, "/gofsx-testing/"+key, parsedPublicUrl.Path)
+			query := publicUrl.Query()
+			assert.Equal(t, "https", publicUrl.Scheme)
+			assert.Equal(t, "storage.googleapis.com", publicUrl.Host)
+			assert.Equal(t, "/gofsx-testing/"+key, publicUrl.Path)
 			assert.Len(t, query, 3)
 			assert.True(t, query.Has("Expires"))
 			assert.True(t, query.Has("GoogleAccessId"))
