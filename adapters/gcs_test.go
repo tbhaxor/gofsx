@@ -1156,7 +1156,6 @@ func TestGCSAdapter(t *testing.T) {
 				t.FailNow()
 			}
 			oldestVersionId := objGenerations[len(objGenerations)-1]
-			fmt.Println(objGenerations)
 
 			cs, err := adapter.ComputeChecksum(context.Background(), key+"?"+adapters.VersionIdKey+"="+oldestVersionId, nil)
 			assert.Empty(t, err)
