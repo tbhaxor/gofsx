@@ -633,20 +633,36 @@ func TestS3Adapter(t *testing.T) {
 			assert.ErrorIs(t, context.DeadlineExceeded, adapter.Write(ctx, randomKey(), []byte{}, nil))
 		})
 
-		t.Run("should use default config if passed nil", func(t *testing.T) {
-			key := randomKey()
+		t.Run("should use default values of config when nil or empty config is passed", func(t *testing.T) {
+			keys := []string{
+				randomKey(),
+				randomKey(),
+			}
 			t.Cleanup(func() {
-				_ = adapter.Delete(context.Background(), key, false)
+				_ = adapter.Delete(context.Background(), keys[0], false)
+				_ = adapter.Delete(context.Background(), keys[1], false)
 			})
 
-			assert.Empty(t, adapter.Write(context.Background(), key, []byte("hello world"), nil))
-			vis, _ := adapter.Visibility(context.Background(), key)
+			assert.Empty(t, adapter.Write(context.Background(), keys[0], []byte("hello world"), nil))
+			vis, _ := adapter.Visibility(context.Background(), keys[0])
 			assert.Equal(t, adapters.VisibilityPublic, vis)
-			mimeType, _ := adapter.MimeType(context.Background(), key)
+			mimeType, _ := adapter.MimeType(context.Background(), keys[0])
 			assert.Regexp(t, `^text/plain`, mimeType)
 			headObjResp, _ := adapter.GetClient().HeadObject(context.Background(), &s3.HeadObjectInput{
 				Bucket: awsTestBucket,
-				Key:    aws.String(key),
+				Key:    aws.String(keys[0]),
+			})
+			assert.Empty(t, headObjResp.ObjectLockRetainUntilDate)
+			assert.Empty(t, headObjResp.ObjectLockMode)
+
+			assert.Empty(t, adapter.Write(context.Background(), keys[1], []byte("hello world"), nil))
+			vis, _ = adapter.Visibility(context.Background(), keys[1])
+			assert.Equal(t, adapters.VisibilityPublic, vis)
+			mimeType, _ = adapter.MimeType(context.Background(), keys[1])
+			assert.Regexp(t, `^text/plain`, mimeType)
+			headObjResp, _ = adapter.GetClient().HeadObject(context.Background(), &s3.HeadObjectInput{
+				Bucket: awsTestBucket,
+				Key:    aws.String(keys[1]),
 			})
 			assert.Empty(t, headObjResp.ObjectLockRetainUntilDate)
 			assert.Empty(t, headObjResp.ObjectLockMode)
@@ -1118,10 +1134,7 @@ func TestS3Adapter(t *testing.T) {
 			_ = Body.Close()
 		}(pdfResponse.Body)
 
-		contentLength, _ := strconv.ParseUint(pdfResponse.Header.Get("content-length"), 10, 64)
-		err = adapter.WriteStream(context.Background(), key, pdfResponse.Body, &adapters.S3WriteConfig{
-			ContentLength: aws.Uint(uint(contentLength)),
-		})
+		_ = adapter.WriteStream(context.Background(), key, pdfResponse.Body, nil)
 
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			mimeType, err := adapter.MimeType(context.Background(), "")

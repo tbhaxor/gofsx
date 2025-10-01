@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/gabriel-vasile/mimetype"
@@ -59,7 +60,6 @@ type S3WriteConfig struct {
 	ContentType       string
 	RetainUntil       *time.Time
 	RetentionLockMode types.ObjectLockMode
-	ContentLength     *uint
 }
 
 // NewS3Adapter creates a new S3 adapter for the given AWS configuration and bucket name.
@@ -405,11 +405,6 @@ func (a *s3adapter) Size(ctx context.Context, path string) (uint, error) {
 }
 
 func (a *s3adapter) Write(ctx context.Context, path string, content []byte, config *S3WriteConfig) error {
-	if config == nil {
-		config = &S3WriteConfig{
-			ContentLength: aws.Uint(uint(len(content))),
-		}
-	}
 	return a.WriteStream(ctx, path, bytes.NewBuffer(content), config)
 }
 
@@ -418,9 +413,6 @@ func (a *s3adapter) WriteStream(ctx context.Context, path string, stream io.Read
 
 	if config == nil {
 		config = &S3WriteConfig{}
-	}
-	if config.ContentLength == nil {
-		return errors.New("content length is required")
 	}
 	if config.Visibility == "" {
 		config.Visibility = VisibilityPublic
@@ -437,13 +429,14 @@ func (a *s3adapter) WriteStream(ctx context.Context, path string, stream io.Read
 	go func() {
 		defer close(errChan)
 
-		_, err := a.client.PutObject(ctx, &s3.PutObjectInput{
+		uploader := manager.NewUploader(a.client)
+
+		_, err := uploader.Upload(ctx, &s3.PutObjectInput{
 			Bucket:                    aws.String(a.bucketName),
 			Key:                       s3Key,
 			ACL:                       a.visibilityToACL[config.Visibility],
 			Body:                      stream,
 			ContentType:               aws.String(config.ContentType),
-			ContentLength:             aws.Int64(int64(*config.ContentLength)),
 			ObjectLockRetainUntilDate: config.RetainUntil,
 			ObjectLockMode:            config.RetentionLockMode,
 		})
