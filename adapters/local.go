@@ -10,6 +10,8 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,16 +98,16 @@ func (a *localadapter) GetClient() *fs.FS {
 	return &dirFs
 }
 
-func (a *localadapter) GetPublicUrl(_ context.Context, _ string, _ any) (string, error) {
-	return "", errors.ErrUnsupported
+func (a *localadapter) GetPublicUrl(_ context.Context, _ string, _ any) (*url.URL, http.Header, error) {
+	return nil, nil, errors.ErrUnsupported
 }
 
-func (a *localadapter) GetTemporaryUrl(_ context.Context, path string, _ any) (string, error) {
+func (a *localadapter) GetTemporaryUrl(_ context.Context, path string, _ any) (*url.URL, http.Header, error) {
 	tmpDir := os.TempDir()
 	if len(path) == 0 {
 		path = randomString(13)
 	}
-	return filepath.Join(tmpDir, path), nil
+	return &url.URL{Path: filepath.Join(tmpDir, path)}, nil, nil
 }
 
 func (a *localadapter) ListContents(_ context.Context, path string, recursive bool) ([]string, error) {

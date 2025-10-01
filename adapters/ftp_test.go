@@ -457,16 +457,18 @@ func TestFTPAdapter(t *testing.T) {
 
 	t.Run("GetTemporaryUrl", func(t *testing.T) {
 		t.Run("should return unsupported error", func(t *testing.T) {
-			publicUrl, err := adapter.GetTemporaryUrl(context.Background(), randomKey(), nil)
+			publicUrl, httpHeaders, err := adapter.GetTemporaryUrl(context.Background(), randomKey(), nil)
 			assert.Empty(t, publicUrl)
+			assert.Empty(t, httpHeaders)
 			assert.ErrorIs(t, errors.ErrUnsupported, err)
 		})
 	})
 
 	t.Run("GetPublicUrl", func(t *testing.T) {
 		t.Run("should return unsupported error", func(t *testing.T) {
-			publicUrl, err := adapter.GetPublicUrl(context.Background(), randomKey(), nil)
+			publicUrl, httpHeaders, err := adapter.GetPublicUrl(context.Background(), randomKey(), nil)
 			assert.Empty(t, publicUrl)
+			assert.Empty(t, httpHeaders)
 			assert.ErrorIs(t, errors.ErrUnsupported, err)
 		})
 	})

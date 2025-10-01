@@ -79,8 +79,9 @@ func TestLocalAdapter(t *testing.T) {
 		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
 
 		t.Run("should return error as not supported", func(t *testing.T) {
-			publicUrl, err := adapter.GetPublicUrl(context.Background(), "somepath.png", nil)
+			publicUrl, httpHeaders, err := adapter.GetPublicUrl(context.Background(), "somepath.png", nil)
 			assert.Empty(t, publicUrl)
+			assert.Empty(t, httpHeaders)
 			assert.ErrorIs(t, err, errors.ErrUnsupported)
 		})
 	})
@@ -90,19 +91,19 @@ func TestLocalAdapter(t *testing.T) {
 		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
 
 		t.Run("should return a temp file path with provided name", func(t *testing.T) {
-			name := "myfile.tmp"
-			path, err := adapter.GetTemporaryUrl(context.Background(), name, nil)
+			path, httpHeaders, err := adapter.GetTemporaryUrl(context.Background(), "myfile.tmp", nil)
 			assert.Empty(t, err)
-			assert.Contains(t, path, name)
-			assert.Contains(t, path, os.TempDir())
+			assert.Empty(t, httpHeaders)
+			assert.NotEmpty(t, path)
+			assert.Equal(t, filepath.Join(os.TempDir(), "myfile.tmp"), path.Path)
 		})
 
 		t.Run("should return a temp file path with random name if empty", func(t *testing.T) {
-			path, err := adapter.GetTemporaryUrl(context.Background(), "", nil)
+			path, httpHeaders, err := adapter.GetTemporaryUrl(context.Background(), "", nil)
 			assert.Empty(t, err)
-			assert.Contains(t, path, os.TempDir())
-			assert.NotEmpty(t, filepath.Base(path))
-			assert.GreaterOrEqual(t, len(filepath.Base(path)), 5)
+			assert.Empty(t, httpHeaders)
+			assert.NotEmpty(t, path)
+			assert.True(t, strings.HasPrefix(path.Path, os.TempDir()))
 		})
 	})
 

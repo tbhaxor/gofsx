@@ -250,8 +250,8 @@ func (a *gcsadapter) GetClient() *storage.BucketHandle {
 	return a.handle
 }
 
-func (a *gcsadapter) GetPublicUrl(ctx context.Context, path string, config *storage.SignedURLOptions) (string, error) {
-	urlChan, errChan := makeValueErrChans[string]()
+func (a *gcsadapter) GetPublicUrl(ctx context.Context, path string, config *storage.SignedURLOptions) (*url.URL, http.Header, error) {
+	urlChan, errChan := makeValueErrChans[gofsxurl]()
 	if config == nil {
 		config = &storage.SignedURLOptions{}
 	}
@@ -267,20 +267,24 @@ func (a *gcsadapter) GetPublicUrl(ctx context.Context, path string, config *stor
 
 		if signedURL, err := a.handle.SignedURL(path, config); err != nil {
 			errChan <- err
+		} else if parsedUrl, err := url.Parse(signedURL); err != nil {
+			errChan <- err
 		} else {
-			urlChan <- signedURL
+			urlChan <- gofsxurl{url: parsedUrl}
 		}
 	}()
 
-	return waitForValueOrErr(ctx, urlChan, errChan)
+	if signedUrl, err := waitForValueOrErr(ctx, urlChan, errChan); err != nil {
+		return nil, nil, err
+	} else {
+		return signedUrl.url, signedUrl.headers, nil
+	}
 }
 
-// GetTemporaryUrl implements Adapter.
-func (a *gcsadapter) GetTemporaryUrl(_ context.Context, _ string, _ any) (string, error) {
-	return "", errors.ErrUnsupported
+func (a *gcsadapter) GetTemporaryUrl(_ context.Context, _ string, _ any) (*url.URL, http.Header, error) {
+	return nil, nil, errors.ErrUnsupported
 }
 
-// LastModified implements Adapter.
 func (a *gcsadapter) LastModified(ctx context.Context, path string) (*time.Time, error) {
 	modTimeChan, errChan := makeValueErrChans[*time.Time]()
 
