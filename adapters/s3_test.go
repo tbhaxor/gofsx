@@ -265,6 +265,11 @@ func TestS3Adapter(t *testing.T) {
 			newVis, _ := adapter.Visibility(context.Background(), key)
 			assert.NotEqual(t, newVis, oldVis)
 		})
+
+		t.Run("should return error when visibility mode is invalid", func(t *testing.T) {
+			err := adapter.SetVisibility(context.Background(), randomKey(), adapters.VisibilityMode(randomKey()))
+			assert.ErrorIs(t, err, adapters.ErrInvalidVisibilityMode)
+		})
 	})
 
 	t.Run("Visibility", func(t *testing.T) {
@@ -784,6 +789,13 @@ func TestS3Adapter(t *testing.T) {
 			assert.Equal(t, []byte("hello world"), v1Content)
 			assert.Equal(t, []byte("some text"), v2Content)
 		})
+
+		t.Run("should return error when visibility mode is invalid", func(t *testing.T) {
+			err := adapter.Write(context.Background(), randomKey(), []byte("hello"), &adapters.S3WriteConfig{
+				Visibility: adapters.VisibilityMode(randomKey()),
+			})
+			assert.ErrorIs(t, err, adapters.ErrInvalidVisibilityMode)
+		})
 	})
 
 	t.Run("WriteStream", func(t *testing.T) {
@@ -932,6 +944,13 @@ func TestS3Adapter(t *testing.T) {
 			v2Content, _ := adapter.Read(context.Background(), key+"?"+adapters.VersionIdKey+"="+*verRes.Versions[0].VersionId)
 			assert.Equal(t, []byte("hello world"), v1Content)
 			assert.Equal(t, []byte("some text"), v2Content)
+		})
+
+		t.Run("should return error when visibility mode is invalid", func(t *testing.T) {
+			err := adapter.WriteStream(context.Background(), randomKey(), strings.NewReader("hello"), &adapters.S3WriteConfig{
+				Visibility: adapters.VisibilityMode(randomKey()),
+			})
+			assert.ErrorIs(t, err, adapters.ErrInvalidVisibilityMode)
 		})
 	})
 

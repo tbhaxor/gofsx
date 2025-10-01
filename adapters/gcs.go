@@ -431,15 +431,14 @@ func (a *gcsadapter) SetVisibility(ctx context.Context, path string, visibility 
 	if err != nil {
 		return err
 	}
-	vis, ok := a.visibilityToACL[visibility]
-	if !ok {
-		return fmt.Errorf("invalid visibility '%s'", visibility)
+	if !validateVisibilityMode(visibility) {
+		return ErrInvalidVisibilityMode
 	}
 	go func() {
 		defer close(errChan)
 
 		_, err := objHandle.Update(ctx, storage.ObjectAttrsToUpdate{
-			PredefinedACL: vis,
+			PredefinedACL: a.visibilityToACL[visibility],
 		})
 		errChan <- err
 	}()
@@ -510,6 +509,8 @@ func (a *gcsadapter) WriteStream(ctx context.Context, path string, stream io.Rea
 	}
 	if config.Visibility == "" {
 		config.Visibility = VisibilityPrivate
+	} else if !validateVisibilityMode(config.Visibility) {
+		return ErrInvalidVisibilityMode
 	}
 	if config.RetainUntil == nil {
 		config.RetentionMode = ""

@@ -149,9 +149,13 @@ func (a *localadapter) WriteStream(_ context.Context, path string, stream io.Rea
 	}
 	if len(config.DirVisibility) == 0 {
 		config.DirVisibility = VisibilityPrivate
+	} else if !validateVisibilityMode(config.DirVisibility) {
+		return ErrInvalidVisibilityMode
 	}
 	if len(config.FileVisibility) == 0 {
 		config.FileVisibility = VisibilityPrivate
+	} else if !validateVisibilityMode(config.FileVisibility) {
+		return ErrInvalidVisibilityMode
 	}
 
 	resolvedPath, err := a.resolvePath(path)
@@ -237,6 +241,7 @@ func (a *localadapter) Copy(_ context.Context, sourcePath string, destPath strin
 		return errors.New("copying to save file is not allowed")
 	}
 
+	// TODO: Use the source directory permissions
 	err = os.MkdirAll(filepath.Dir(destPath), a.dirVisibility[VisibilityPublic])
 	if err != nil {
 		return err
@@ -393,6 +398,9 @@ func (a *localadapter) SetVisibility(_ context.Context, path string, visibility 
 	resolvedPath, err := a.resolvePath(path)
 	if err != nil {
 		return err
+	}
+	if !validateVisibilityMode(visibility) {
+		return ErrInvalidVisibilityMode
 	}
 	stat, err := os.Stat(resolvedPath)
 	if err != nil {
