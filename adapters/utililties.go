@@ -2,22 +2,8 @@ package adapters
 
 import (
 	"context"
-	"errors"
 	"math/rand"
-	"path/filepath"
-	"strings"
 )
-
-func resolvePath(baseDir string, pathName string) (string, error) {
-	resolvedPath, err := filepath.Abs(filepath.Join(baseDir, pathName))
-	if err != nil {
-		return "", err
-	}
-	if !strings.HasPrefix(resolvedPath, baseDir) {
-		return "", errors.New("path should be realtive to adapter base path")
-	}
-	return resolvedPath, nil
-}
 
 // randomString generates a random alphanumeric string of the given length.
 // Useful for generating temporary file names, keys, etc.

@@ -1,7 +1,9 @@
 package adapters
 
 import (
+	"bytes"
 	"context"
+	"crypto/md5"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -16,6 +18,7 @@ import (
 	"github.com/gabriel-vasile/mimetype"
 )
 
+//goland:noinspection SpellCheckingInspection
 type localadapter struct {
 	basePath       string
 	dirVisibility  map[VisibilityMode]fs.FileMode
@@ -23,8 +26,9 @@ type localadapter struct {
 }
 
 type LocalWriteOptions struct {
-	OpenMode int
-	FileMode fs.FileMode
+	OpenMode       int
+	FileVisibility VisibilityMode
+	DirVisibility  VisibilityMode
 }
 
 // NewLocalAdapter creates a new local filesystem adapter rooted at the specified base path.
@@ -76,13 +80,24 @@ func NewLocalAdapter(basePath string, visibility map[string]map[VisibilityMode]o
 	return &localadapter{basePath: strings.TrimRight(basePath, string(os.PathSeparator)), dirVisibility: dirVisibility, fileVisibility: fileVisibility}, nil
 }
 
+func (a *localadapter) resolvePath(pathName string) (string, error) {
+	resolvedPath, err := filepath.Abs(filepath.Join(a.basePath, pathName))
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(resolvedPath, a.basePath) {
+		return "", errors.New("path should be relative to adapter base path")
+	}
+	return resolvedPath, nil
+}
+
 func (a *localadapter) GetClient() *fs.FS {
 	dirFs := os.DirFS(a.basePath)
 	return &dirFs
 }
 
 func (a *localadapter) GetPublicUrl(_ context.Context, _ string, _ any) (string, error) {
-	return "", errors.New("operation not supported")
+	return "", errors.ErrUnsupported
 }
 
 func (a *localadapter) GetTemporaryUrl(_ context.Context, path string, _ any) (string, error) {
@@ -94,7 +109,7 @@ func (a *localadapter) GetTemporaryUrl(_ context.Context, path string, _ any) (s
 }
 
 func (a *localadapter) ListContents(_ context.Context, path string, recursive bool) ([]string, error) {
-	resolvedPath, err := resolvePath(a.basePath, path)
+	resolvedPath, err := a.resolvePath(path)
 	if err != nil {
 		return nil, err
 	}
@@ -117,58 +132,83 @@ func (a *localadapter) ListContents(_ context.Context, path string, recursive bo
 	return result, nil
 }
 
-func (a *localadapter) Write(_ context.Context, path string, content []byte, options *LocalWriteOptions) error {
-	var fileMode fs.FileMode
-	var openMode int
-	if options == nil {
-		fileMode = a.fileVisibility[VisibilityPublic]
-		// Copied from the definition of os.WriteFile
-		openMode = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+func (a *localadapter) Write(ctx context.Context, path string, content []byte, config *LocalWriteOptions) error {
+	return a.WriteStream(ctx, path, bytes.NewBuffer(content), config)
+}
+
+func (a *localadapter) WriteStream(_ context.Context, path string, stream io.Reader, config *LocalWriteOptions) error {
+	if stream == nil {
+		return ErrNilReader
+	}
+
+	if config == nil {
+		config = &LocalWriteOptions{}
+	}
+	if config.OpenMode == 0 {
+		config.OpenMode = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	}
+	if len(config.DirVisibility) == 0 {
+		config.DirVisibility = VisibilityPrivate
+	}
+	if len(config.FileVisibility) == 0 {
+		config.FileVisibility = VisibilityPrivate
+	}
+
+	resolvedPath, err := a.resolvePath(path)
+	if err != nil {
+		return err
+	}
+
+	if err := os.MkdirAll(filepath.Dir(resolvedPath), a.dirVisibility[config.DirVisibility]); err != nil {
+		return err
+	}
+
+	file, err := os.OpenFile(resolvedPath, config.OpenMode, a.fileVisibility[config.FileVisibility])
+	if err != nil {
+		return err
+	}
+	defer func(file *os.File) {
+		_ = file.Close()
+	}(file)
+
+	if _, err := io.Copy(file, stream); err != nil {
+		return err
 	} else {
-		fileMode = options.FileMode
-		openMode = options.OpenMode
+		return nil
 	}
-
-	resolvedPath, err := resolvePath(a.basePath, path)
-	if err != nil {
-		return err
-	}
-
-	if err := os.MkdirAll(filepath.Dir(resolvedPath), a.dirVisibility[VisibilityPublic]); err != nil {
-		return err
-	}
-
-	file, err := os.OpenFile(resolvedPath, openMode, fileMode)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-
-	_, err = file.Write(content)
-	return err
 }
 
 func (a *localadapter) Read(_ context.Context, path string) ([]byte, error) {
-	resolvedPath, err := resolvePath(a.basePath, path)
+	reader, err := a.ReadStream(context.Background(), path)
+	if err != nil {
+		return nil, err
+	}
+	defer func(reader io.ReadCloser) {
+		_ = reader.Close()
+	}(reader)
+
+	if content, err := io.ReadAll(reader); err != nil {
+		return nil, err
+	} else {
+		return content, nil
+	}
+}
+
+func (a *localadapter) ReadStream(_ context.Context, path string) (io.ReadCloser, error) {
+	resolvedPath, err := a.resolvePath(path)
 	if err != nil {
 		return nil, err
 	}
 	file, err := os.Open(resolvedPath)
 	if err != nil {
 		return nil, err
+	} else {
+		return file, nil
 	}
-	defer file.Close()
-
-	buffer, err := io.ReadAll(file)
-	if err != nil {
-		return nil, err
-	}
-
-	return buffer, nil
 }
 
 func (a *localadapter) Delete(_ context.Context, path string, recurse bool) error {
-	resolvedPath, err := resolvePath(a.basePath, path)
+	resolvedPath, err := a.resolvePath(path)
 	if err != nil {
 		return err
 	}
@@ -180,13 +220,13 @@ func (a *localadapter) Delete(_ context.Context, path string, recurse bool) erro
 }
 
 func (a *localadapter) Copy(_ context.Context, sourcePath string, destPath string) error {
-	resolvedPath, err := resolvePath(a.basePath, sourcePath)
+	resolvedPath, err := a.resolvePath(sourcePath)
 	if err != nil {
 		return err
 	}
 
 	if !filepath.IsAbs(destPath) {
-		resolvedDestPath, err := resolvePath(a.basePath, destPath)
+		resolvedDestPath, err := a.resolvePath(destPath)
 		if err != nil {
 			return err
 		}
@@ -206,26 +246,30 @@ func (a *localadapter) Copy(_ context.Context, sourcePath string, destPath strin
 	if err != nil {
 		return err
 	}
-	defer srcFile.Close()
+	defer func(srcFile *os.File) {
+		_ = srcFile.Close()
+	}(srcFile)
 
 	dstFile, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY, a.fileVisibility[VisibilityPublic])
 	if err != nil {
 		return err
 	}
-	defer dstFile.Close()
+	defer func(dstFile *os.File) {
+		_ = dstFile.Close()
+	}(dstFile)
 
 	_, err = io.Copy(dstFile, srcFile)
 	return err
 }
 
 func (a *localadapter) Move(_ context.Context, sourcePath string, destPath string) error {
-	resolvedPath, err := resolvePath(a.basePath, sourcePath)
+	resolvedPath, err := a.resolvePath(sourcePath)
 	if err != nil {
 		return err
 	}
 
 	if !filepath.IsAbs(destPath) {
-		resolvedDestPath, err := resolvePath(a.basePath, destPath)
+		resolvedDestPath, err := a.resolvePath(destPath)
 		if err != nil {
 			return err
 		}
@@ -241,7 +285,7 @@ func (a *localadapter) Move(_ context.Context, sourcePath string, destPath strin
 }
 
 func (a *localadapter) Exists(_ context.Context, path string) (bool, error) {
-	resolvedPath, err := resolvePath(a.basePath, path)
+	resolvedPath, err := a.resolvePath(path)
 	if err != nil {
 		return false, err
 	}
@@ -250,7 +294,7 @@ func (a *localadapter) Exists(_ context.Context, path string) (bool, error) {
 }
 
 func (a *localadapter) LastModified(_ context.Context, path string) (*time.Time, error) {
-	resolvedPath, err := resolvePath(a.basePath, path)
+	resolvedPath, err := a.resolvePath(path)
 	if err != nil {
 		return nil, err
 	}
@@ -265,7 +309,7 @@ func (a *localadapter) LastModified(_ context.Context, path string) (*time.Time,
 }
 
 func (a *localadapter) Size(_ context.Context, path string) (uint, error) {
-	resolvedPath, err := resolvePath(a.basePath, path)
+	resolvedPath, err := a.resolvePath(path)
 	if err != nil {
 		return 0, err
 	}
@@ -279,44 +323,44 @@ func (a *localadapter) Size(_ context.Context, path string) (uint, error) {
 }
 
 func (a *localadapter) MimeType(_ context.Context, path string) (string, error) {
-	resolvedPath, err := resolvePath(a.basePath, path)
+	reader, err := a.ReadStream(context.Background(), path)
 	if err != nil {
 		return "", err
 	}
+	defer func(reader io.ReadCloser) {
+		_ = reader.Close()
+	}(reader)
 
-	_, err = os.Stat(resolvedPath)
-	if err != nil {
+	if mimeType, err := mimetype.DetectReader(reader); err != nil {
 		return "", err
+	} else {
+		return mimeType.String(), nil
 	}
-
-	mimeType, err := mimetype.DetectFile(resolvedPath)
-	if err != nil {
-		return "", err
-	}
-	return mimeType.String(), nil
 }
 
-func (a *localadapter) ComputeChecksum(_ context.Context, path string, hash hash.Hash) (string, error) {
-	resolvedPath, err := resolvePath(a.basePath, path)
+func (a *localadapter) ComputeChecksum(_ context.Context, path string, hasher hash.Hash) (string, error) {
+	if hasher == nil {
+		hasher = md5.New()
+	}
+
+	reader, err := a.ReadStream(context.Background(), path)
+	if err != nil {
+		return "", err
+	}
+	defer func(reader io.ReadCloser) {
+		_ = reader.Close()
+	}(reader)
+
+	_, err = io.Copy(hasher, reader)
 	if err != nil {
 		return "", err
 	}
 
-	file, err := os.Open(resolvedPath)
-	if err != nil {
-		return "", err
-	}
-
-	_, err = io.Copy(hash, file)
-	if err != nil {
-		return "", err
-	}
-
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
 func (a *localadapter) Visibility(_ context.Context, path string) (VisibilityMode, error) {
-	resolvedPath, err := resolvePath(a.basePath, path)
+	resolvedPath, err := a.resolvePath(path)
 	if err != nil {
 		return "", err
 	}
@@ -346,7 +390,7 @@ func (a *localadapter) Visibility(_ context.Context, path string) (VisibilityMod
 }
 
 func (a *localadapter) SetVisibility(_ context.Context, path string, visibility VisibilityMode) error {
-	resolvedPath, err := resolvePath(a.basePath, path)
+	resolvedPath, err := a.resolvePath(path)
 	if err != nil {
 		return err
 	}
