@@ -59,6 +59,7 @@ type S3WriteConfig struct {
 	ContentType       string
 	RetainUntil       *time.Time
 	RetentionLockMode types.ObjectLockMode
+	ContentLength     *uint
 }
 
 // NewS3Adapter creates a new S3 adapter for the given AWS configuration and bucket name.
@@ -301,19 +302,25 @@ func (a *s3adapter) MimeType(ctx context.Context, path string) (string, error) {
 		})
 		if err != nil {
 			errChan <- err
-		} else if response.ContentType != nil {
+			return
+		} else if response.ContentType != nil && *response.ContentType != "" {
 			mimeChan <- *response.ContentType
+			return
+		}
+
+		reader, err := a.ReadStream(ctx, path)
+		if err != nil {
+			errChan <- err
+			return
+		}
+		defer func(reader io.ReadCloser) {
+			_ = reader.Close()
+		}(reader)
+
+		if mimeType, err := mimetype.DetectReader(reader); err != nil {
+			errChan <- err
 		} else {
-			content, err := a.Read(ctx, path)
-			if err != nil {
-				errChan <- err
-			}
-			mime := mimetype.Detect(content)
-			if mime == nil {
-				errChan <- errors.New("mime-type could not be found")
-			} else {
-				mimeChan <- mime.String()
-			}
+			mimeChan <- mimeType.String()
 		}
 	}()
 
@@ -398,6 +405,11 @@ func (a *s3adapter) Size(ctx context.Context, path string) (uint, error) {
 }
 
 func (a *s3adapter) Write(ctx context.Context, path string, content []byte, config *S3WriteConfig) error {
+	if config == nil {
+		config = &S3WriteConfig{
+			ContentLength: aws.Uint(uint(len(content))),
+		}
+	}
 	return a.WriteStream(ctx, path, bytes.NewBuffer(content), config)
 }
 
@@ -406,6 +418,9 @@ func (a *s3adapter) WriteStream(ctx context.Context, path string, stream io.Read
 
 	if config == nil {
 		config = &S3WriteConfig{}
+	}
+	if config.ContentLength == nil {
+		return errors.New("content length is required")
 	}
 	if config.Visibility == "" {
 		config.Visibility = VisibilityPublic
@@ -428,6 +443,7 @@ func (a *s3adapter) WriteStream(ctx context.Context, path string, stream io.Read
 			ACL:                       a.visibilityToACL[config.Visibility],
 			Body:                      stream,
 			ContentType:               aws.String(config.ContentType),
+			ContentLength:             aws.Int64(int64(*config.ContentLength)),
 			ObjectLockRetainUntilDate: config.RetainUntil,
 			ObjectLockMode:            config.RetentionLockMode,
 		})

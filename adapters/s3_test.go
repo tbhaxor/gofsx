@@ -1114,16 +1114,14 @@ func TestS3Adapter(t *testing.T) {
 			t.Fail()
 			return
 		}
-		//goland:noinspection GoUnhandledErrorResult
-		defer pdfResponse.Body.Close()
+		defer func(Body io.ReadCloser) {
+			_ = Body.Close()
+		}(pdfResponse.Body)
 
-		pdfBytes, err := io.ReadAll(pdfResponse.Body)
-		if err != nil {
-			t.Error(err)
-			t.Fail()
-			return
-		}
-		_ = adapter.Write(context.Background(), key, pdfBytes, nil)
+		contentLength, _ := strconv.ParseUint(pdfResponse.Header.Get("content-length"), 10, 64)
+		err = adapter.WriteStream(context.Background(), key, pdfResponse.Body, &adapters.S3WriteConfig{
+			ContentLength: aws.Uint(uint(contentLength)),
+		})
 
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			mimeType, err := adapter.MimeType(context.Background(), "")
@@ -1167,13 +1165,13 @@ func TestS3Adapter(t *testing.T) {
 			assert.Equal(t, http.StatusNotFound, re.Response.StatusCode)
 		})
 
-		t.Run("should return size of the latest version if version id is not provided", func(t *testing.T) {
+		t.Run("should return mime type of the latest version if version id is not provided", func(t *testing.T) {
 			mimeType, err := adapter.MimeType(context.Background(), key)
 			assert.Regexp(t, `^application/pdf`, mimeType)
 			assert.Empty(t, err)
 		})
 
-		t.Run("should return size of the specific version of the existing project", func(t *testing.T) {
+		t.Run("should return mime type of the specific version of the existing project", func(t *testing.T) {
 			mimeType, err := adapter.MimeType(context.Background(), key+"?"+adapters.VersionIdKey+"="+oldVersionId)
 			assert.Regexp(t, `^text/plain`, mimeType)
 			assert.Empty(t, err)
