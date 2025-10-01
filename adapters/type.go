@@ -2,13 +2,19 @@ package adapters
 
 import (
 	"context"
+	"errors"
 	"hash"
+	"io"
 	"io/fs"
 	"time"
 
 	"cloud.google.com/go/storage"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/jlaffaye/ftp"
+)
+
+var (
+	ErrNilReader = errors.New("read stream is required")
 )
 
 // VersionIdKey is a standard metadata key used to pass the version ID along with key.
@@ -33,6 +39,19 @@ const (
 type Readable interface {
 	// Read reads the contents of the file at the given path and returns it as a byte slice.
 	Read(ctx context.Context, path string) ([]byte, error)
+
+	// ReadStream opens the file at the given path and returns an io.ReadCloser for streaming reads.
+	// This is intended for efficiently reading large files or when you want to process the file as a stream.
+	// The caller is responsible for closing the returned reader to release any underlying resources (e.g., file descriptors).
+	//
+	// Parameters:
+	//   - ctx: Context for cancellation and timeout control.
+	//   - path: The path to the file to open for reading.
+	//
+	// Returns:
+	//   - io.ReadCloser: A stream for reading the file contents. Must be closed by the caller.
+	//   - error: Any error encountered while opening the file.
+	ReadStream(ctx context.Context, path string) (io.ReadCloser, error)
 }
 
 // Writable represents any storage backend that supports writing files.
@@ -41,6 +60,20 @@ type Writable[TWriteConfig any] interface {
 	// Write writes content to the given path using the provided write configuration.
 	// If the file already exists, its contents are replaced.
 	Write(ctx context.Context, path string, content []byte, config *TWriteConfig) error
+
+	// WriteStream writes data from the provided io.Reader stream to the given path.
+	// This method is intended for efficiently handling large files or streaming uploads.
+	// The implementation is responsible for reading from the stream and writing to the destination.
+	//
+	// Parameters:
+	//   - ctx: Context for cancellation and timeout control.
+	//   - path: The destination path to write the data to.
+	//   - stream: The input stream to read data from.
+	//   - config: Optional write configuration (e.g., permissions, metadata).
+	//
+	// Returns:
+	//   - error: Any error encountered during the write operation.
+	WriteStream(ctx context.Context, path string, stream io.Reader, config *TWriteConfig) error
 }
 
 // Deletable represents any storage backend that supports deleting files or directories.

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ func setupFileForFtpAdapter(t *testing.T, adapter adapters.FTPAdapter) string {
 	err := adapter.Write(context.Background(), path, []byte("hello world"), nil)
 	assert.Empty(t, err)
 	t.Cleanup(func() {
-		adapter.Delete(context.Background(), path, false)
+		_ = adapter.Delete(context.Background(), path, false)
 	})
 	return path
 }
@@ -60,7 +61,7 @@ func TestFTPAdapter(t *testing.T) {
 	t.Run("should return ftp adapter with valid parameters", func(t *testing.T) {
 		adapter, err := adapters.NewFTPAdapter(context.Background(), "ftp://gofsx:gofsx@localhost:21/tmp-dir")
 		t.Cleanup(func() {
-			adapter.GetClient().Quit()
+			_ = adapter.GetClient().Quit()
 		})
 		assert.Empty(t, err)
 		assert.NotEmpty(t, adapter)
@@ -82,6 +83,91 @@ func TestFTPAdapter(t *testing.T) {
 		})
 	})
 
+	t.Run("WriteStream", func(t *testing.T) {
+		t.Run("should return error when context deadline exceeds", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+			defer cancel()
+
+			assert.ErrorIs(t, context.DeadlineExceeded, adapter.WriteStream(ctx, randomKey(), strings.NewReader("hello world"), nil))
+		})
+
+		t.Run("should create file if does not exist", func(t *testing.T) {
+			path := randomKey()
+			t.Cleanup(func() {
+				_ = adapter.Delete(context.Background(), path, false)
+			})
+
+			exists, _ := adapter.Exists(context.Background(), path)
+			assert.False(t, exists)
+			assert.Empty(t, adapter.WriteStream(context.Background(), path, strings.NewReader("hello world"), nil))
+			exists, _ = adapter.Exists(context.Background(), path)
+			assert.True(t, exists)
+		})
+
+		t.Run("should overwrite to existing file", func(t *testing.T) {
+			path := setupFileForFtpAdapter(t, adapter)
+
+			assert.Empty(t, adapter.WriteStream(context.Background(), path, strings.NewReader("new contents"), nil))
+			content, _ := adapter.Read(context.Background(), path)
+			assert.Equal(t, []byte("new contents"), content)
+		})
+
+		t.Run("should append to file iff configured", func(t *testing.T) {
+			path := setupFileForFtpAdapter(t, adapter)
+			assert.Empty(t, adapter.WriteStream(context.Background(), path, strings.NewReader("new contents"), &adapters.FTPWriteConfig{Append: true}))
+			content, _ := adapter.Read(context.Background(), path)
+			assert.Equal(t, []byte("hello worldnew contents"), content)
+		})
+
+		t.Run("should create parent directories automatically", func(t *testing.T) {
+			baseDir := randomKey()
+			path := baseDir + "/" + randomKey() + "/" + randomKey() + ".txt"
+			t.Cleanup(func() {
+				_ = adapter.Delete(context.Background(), baseDir, true)
+			})
+
+			assert.Empty(t, adapter.WriteStream(context.Background(), path, strings.NewReader("hello world"), nil))
+			exists, err := adapter.Exists(context.Background(), path)
+			assert.Empty(t, err)
+			assert.True(t, exists)
+		})
+
+		t.Run("should return error when stream is nil", func(t *testing.T) {
+			assert.ErrorIs(t, adapter.WriteStream(context.Background(), randomKey(), nil, nil), adapters.ErrNilReader)
+		})
+	})
+
+	t.Run("ReadStream", func(t *testing.T) {
+		t.Run("should return error if file does not exist", func(t *testing.T) {
+			reader, err := adapter.ReadStream(context.Background(), randomKey())
+			assert.Empty(t, reader)
+			assert.NotEmpty(t, err)
+		})
+
+		t.Run("should return error when context deadline exceeds", func(t *testing.T) {
+			path := setupFileForFtpAdapter(t, adapter)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+			defer cancel()
+
+			reader, err := adapter.ReadStream(ctx, path)
+			assert.Empty(t, reader)
+			assert.ErrorIs(t, context.DeadlineExceeded, err)
+		})
+
+		t.Run("should return contents of existing file", func(t *testing.T) {
+			path := setupFileForFtpAdapter(t, adapter)
+
+			reader, err := adapter.ReadStream(context.Background(), path)
+			assert.Empty(t, err)
+			defer func(reader io.ReadCloser) {
+				_ = reader.Close()
+			}(reader)
+			content, err := io.ReadAll(reader)
+			assert.Empty(t, err)
+			assert.Equal(t, []byte("hello world"), content)
+		})
+	})
+
 	t.Run("Write", func(t *testing.T) {
 		t.Run("should return error when context deadline exceeds", func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
@@ -93,7 +179,7 @@ func TestFTPAdapter(t *testing.T) {
 		t.Run("should create file if does not exist", func(t *testing.T) {
 			path := randomKey()
 			t.Cleanup(func() {
-				adapter.Delete(context.Background(), path, false)
+				_ = adapter.Delete(context.Background(), path, false)
 			})
 			existsBeforeWrite, _ := adapter.Exists(context.Background(), path)
 			assert.False(t, existsBeforeWrite)
@@ -108,22 +194,22 @@ func TestFTPAdapter(t *testing.T) {
 			path := setupFileForFtpAdapter(t, adapter)
 
 			assert.Empty(t, adapter.Write(context.Background(), path, []byte("new contents"), nil))
-			bytes, _ := adapter.Read(context.Background(), path)
-			assert.Equal(t, []byte("new contents"), bytes)
+			content, _ := adapter.Read(context.Background(), path)
+			assert.Equal(t, []byte("new contents"), content)
 		})
 
 		t.Run("should append to file iff configured", func(t *testing.T) {
 			path := setupFileForFtpAdapter(t, adapter)
 			assert.Empty(t, adapter.Write(context.Background(), path, []byte("new contents"), &adapters.FTPWriteConfig{Append: true}))
-			bytes, _ := adapter.Read(context.Background(), path)
-			assert.Equal(t, []byte("hello worldnew contents"), bytes)
+			content, _ := adapter.Read(context.Background(), path)
+			assert.Equal(t, []byte("hello worldnew contents"), content)
 		})
 
 		t.Run("should create parent directories automatically", func(t *testing.T) {
 			baseDir := randomKey()
 			path := baseDir + "/" + randomKey() + "/" + randomKey() + ".txt"
 			t.Cleanup(func() {
-				adapter.Delete(context.Background(), baseDir, true)
+				_ = adapter.Delete(context.Background(), baseDir, true)
 			})
 
 			assert.Empty(t, adapter.Write(context.Background(), path, nil, nil))
@@ -202,7 +288,7 @@ func TestFTPAdapter(t *testing.T) {
 			path := setupFileForFtpAdapter(t, adapter)
 			newName := randomKey()
 			t.Cleanup(func() {
-				adapter.Delete(context.Background(), newName, false)
+				_ = adapter.Delete(context.Background(), newName, false)
 			})
 
 			exists, _ := adapter.Exists(context.Background(), path)
@@ -223,7 +309,7 @@ func TestFTPAdapter(t *testing.T) {
 			baseDir := randomKey()
 			newName := baseDir + "/" + randomKey() + "/" + randomKey()
 			t.Cleanup(func() {
-				adapter.Delete(context.Background(), newName, true)
+				_ = adapter.Delete(context.Background(), newName, true)
 			})
 
 			exists, _ := adapter.Exists(context.Background(), path)
@@ -261,10 +347,10 @@ func TestFTPAdapter(t *testing.T) {
 		t.Run("should return empty string when mime type can not be detected", func(t *testing.T) {
 			path := randomKey()
 			t.Cleanup(func() {
-				adapter.Delete(context.Background(), path, false)
+				_ = adapter.Delete(context.Background(), path, false)
 			})
 
-			adapter.Write(context.Background(), path, []byte{0, 0, 0}, nil)
+			_ = adapter.Write(context.Background(), path, []byte{0, 0, 0}, nil)
 			fmt.Println(adapter.MimeType(context.Background(), path))
 		})
 
@@ -291,10 +377,10 @@ func TestFTPAdapter(t *testing.T) {
 			assert.Empty(t, err)
 		}
 		t.Cleanup(func() {
-			adapter.Delete(context.Background(), baseDir, true)
+			_ = adapter.Delete(context.Background(), baseDir, true)
 			for _, path := range paths {
 				if !strings.HasPrefix(path, baseDir+"/") {
-					adapter.Delete(context.Background(), path, false)
+					_ = adapter.Delete(context.Background(), path, false)
 				}
 			}
 		})
@@ -362,7 +448,7 @@ func TestFTPAdapter(t *testing.T) {
 			oldModTime, err := adapter.LastModified(context.Background(), path)
 			assert.Empty(t, err)
 			time.Sleep(3 * time.Second)
-			adapter.Write(context.Background(), path, []byte("something"), nil)
+			_ = adapter.Write(context.Background(), path, []byte("something"), nil)
 			newModTime, err := adapter.LastModified(context.Background(), path)
 			assert.Empty(t, err)
 			assert.True(t, oldModTime.Before(*newModTime))
@@ -391,7 +477,7 @@ func TestFTPAdapter(t *testing.T) {
 			assert.NotEmpty(t, client)
 			parsedClient, ok := client.(*ftp.ServerConn)
 			assert.True(t, ok)
-			parsedClient.Quit()
+			_ = parsedClient.Quit()
 		})
 	})
 
@@ -454,7 +540,7 @@ func TestFTPAdapter(t *testing.T) {
 				baseDir + "/" + randomKey(),
 			}
 			for _, path := range paths {
-				adapter.Write(context.Background(), path, []byte("hello world"), nil)
+				_ = adapter.Write(context.Background(), path, []byte("hello world"), nil)
 			}
 
 			assert.Empty(t, adapter.Delete(context.Background(), baseDir, true))
@@ -485,7 +571,7 @@ func TestFTPAdapter(t *testing.T) {
 			path := setupFileForFtpAdapter(t, adapter)
 			newName := randomKey()
 			t.Cleanup(func() {
-				adapter.Delete(context.Background(), newName, false)
+				_ = adapter.Delete(context.Background(), newName, false)
 			})
 
 			exists, _ := adapter.Exists(context.Background(), path)

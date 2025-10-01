@@ -3,6 +3,7 @@ package gofsx
 import (
 	"context"
 	"errors"
+	"io"
 	"reflect"
 
 	"gitlab.com/tbhaxor/gofsx/adapters"
@@ -28,13 +29,16 @@ func CopyBetweenAdapter[DstWriteConfig any](ctx context.Context, src adapters.Re
 	errChan := make(chan error, 1)
 
 	go func() {
-		bytes, err := src.Read(ctx, srcPath)
+		reader, err := src.ReadStream(ctx, srcPath)
 		if err != nil {
 			errChan <- err
 			return
 		}
+		defer func(reader io.ReadCloser) {
+			_ = reader.Close()
+		}(reader)
 
-		errChan <- dst.Write(ctx, dstPath, bytes, config)
+		errChan <- dst.WriteStream(ctx, dstPath, reader, config)
 	}()
 
 	select {
@@ -69,7 +73,7 @@ func MoveBetweenAdapter[DstWriteConfig any](ctx context.Context, src adapters.Mo
 			errChan <- err
 			return
 		}
-		errChan <- src.Delete(ctx, dstPath, false)
+		errChan <- src.Delete(ctx, srcPath, false)
 	}()
 
 	select {

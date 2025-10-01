@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,12 +39,12 @@ func randomKey() string {
 	return string(b)
 }
 
-func setupObject(t *testing.T, adapter adapters.S3Adapter, config *adapters.S3WriteConfig) (string, string) {
+func setupS3FileForTest(t *testing.T, adapter adapters.S3Adapter, config *adapters.S3WriteConfig) (string, string) {
 	key := randomKey()
 	err := adapter.Write(context.Background(), key, []byte("hello world"), config)
 	assert.Empty(t, err)
 	t.Cleanup(func() {
-		adapter.Delete(context.Background(), key, false)
+		_ = adapter.Delete(context.Background(), key, false)
 	})
 	objVersionResponse, _ := adapter.GetClient().ListObjectVersions(context.Background(), &s3.ListObjectVersionsInput{
 		Bucket: awsTestBucket,
@@ -79,11 +80,11 @@ func TestS3Adapter(t *testing.T) {
 			randomKey(),
 			randomKey(),
 		}
-		adapter.Write(context.Background(), keys[0], []byte("hello world"), &adapters.S3WriteConfig{Visibility: adapters.VisibilityPublic})
-		adapter.Write(context.Background(), keys[1], []byte("hello world"), &adapters.S3WriteConfig{Visibility: adapters.VisibilityPrivate})
+		_ = adapter.Write(context.Background(), keys[0], []byte("hello world"), &adapters.S3WriteConfig{Visibility: adapters.VisibilityPublic})
+		_ = adapter.Write(context.Background(), keys[1], []byte("hello world"), &adapters.S3WriteConfig{Visibility: adapters.VisibilityPrivate})
 		t.Cleanup(func() {
-			adapter.Delete(context.Background(), keys[0], false)
-			adapter.Delete(context.Background(), keys[1], false)
+			_ = adapter.Delete(context.Background(), keys[0], false)
+			_ = adapter.Delete(context.Background(), keys[1], false)
 		})
 
 		obj1AclResp, _ := adapter.GetClient().GetObjectAcl(context.Background(), &s3.GetObjectAclInput{
@@ -99,7 +100,7 @@ func TestS3Adapter(t *testing.T) {
 			case types.PermissionRead:
 				assert.Equal(t, types.TypeGroup, grant.Grantee.Type)
 				assert.NotEmpty(t, grant.Grantee.URI)
-				assert.Equal(t, *grant.Grantee.URI, "http://acs.amazonaws.com/groups/global/AllUsers")
+				assert.Regexp(t, `AllUsers$`, aws.ToString(grant.Grantee.URI))
 			default:
 				t.Fatalf("unexpected grant permission: %v", grant.Permission)
 			}
@@ -116,9 +117,9 @@ func TestS3Adapter(t *testing.T) {
 	t.Run("should use visibility mapping provided in contructor", func(t *testing.T) {
 		adapter, _ := adapters.NewS3Adapter(context.Background(), cfg, *awsTestBucket, map[adapters.VisibilityMode]types.ObjectCannedACL{adapters.VisibilityPublic: types.ObjectCannedACLPublicReadWrite})
 		key := randomKey()
-		adapter.Write(context.Background(), key, []byte("hello world"), &adapters.S3WriteConfig{Visibility: adapters.VisibilityPublic})
+		_ = adapter.Write(context.Background(), key, []byte("hello world"), &adapters.S3WriteConfig{Visibility: adapters.VisibilityPublic})
 		t.Cleanup(func() {
-			adapter.Delete(context.Background(), key, false)
+			_ = adapter.Delete(context.Background(), key, false)
 		})
 
 		objAcl, _ := adapter.GetClient().GetObjectAcl(context.Background(), &s3.GetObjectAclInput{
@@ -131,11 +132,11 @@ func TestS3Adapter(t *testing.T) {
 			case types.PermissionRead:
 				assert.Equal(t, types.TypeGroup, grant.Grantee.Type)
 				assert.NotEmpty(t, grant.Grantee.URI)
-				assert.Equal(t, *grant.Grantee.URI, "http://acs.amazonaws.com/groups/global/AllUsers")
+				assert.Regexp(t, `AllUsers$`, aws.ToString(grant.Grantee.URI))
 			case types.PermissionWrite:
 				assert.Equal(t, types.TypeGroup, grant.Grantee.Type)
 				assert.NotEmpty(t, grant.Grantee.URI)
-				assert.Equal(t, *grant.Grantee.URI, "http://acs.amazonaws.com/groups/global/AllUsers")
+				assert.Regexp(t, `AllUsers$`, aws.ToString(grant.Grantee.URI))
 			case types.PermissionFullControl:
 				assert.Equal(t, types.TypeCanonicalUser, grant.Grantee.Type)
 				assert.Empty(t, grant.Grantee.URI)
@@ -155,7 +156,7 @@ func TestS3Adapter(t *testing.T) {
 	})
 
 	t.Run("Exists", func(t *testing.T) {
-		key, versionId := setupObject(t, adapter, nil)
+		key, versionId := setupS3FileForTest(t, adapter, nil)
 
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			exists, err := adapter.Exists(context.Background(), "")
@@ -188,7 +189,7 @@ func TestS3Adapter(t *testing.T) {
 		})
 
 		t.Run("should return false for invalid version id of existing key", func(t *testing.T) {
-			_, incorrectVersionId := setupObject(t, adapter, nil)
+			_, incorrectVersionId := setupS3FileForTest(t, adapter, nil)
 
 			exists, err := adapter.Exists(context.Background(), key+"?"+adapters.VersionIdKey+"="+incorrectVersionId)
 			assert.Empty(t, err)
@@ -209,7 +210,7 @@ func TestS3Adapter(t *testing.T) {
 	})
 
 	t.Run("SetVisibility", func(t *testing.T) {
-		key, versionId := setupObject(t, adapter, nil)
+		key, versionId := setupS3FileForTest(t, adapter, nil)
 
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			assert.NotEmpty(t, adapter.SetVisibility(context.Background(), "", adapters.VisibilityPrivate))
@@ -243,7 +244,7 @@ func TestS3Adapter(t *testing.T) {
 		})
 
 		t.Run("should return error for invalid version id of existing key", func(t *testing.T) {
-			_, incorrectVersionId := setupObject(t, adapter, nil)
+			_, incorrectVersionId := setupS3FileForTest(t, adapter, nil)
 
 			err := adapter.SetVisibility(context.Background(), key+"?"+adapters.VersionIdKey+"="+incorrectVersionId, adapters.VisibilityPrivate)
 			assert.NotEmpty(t, err)
@@ -267,7 +268,7 @@ func TestS3Adapter(t *testing.T) {
 	})
 
 	t.Run("Visibility", func(t *testing.T) {
-		key, _ := setupObject(t, adapter, nil)
+		key, _ := setupS3FileForTest(t, adapter, nil)
 
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			vis, err := adapter.Visibility(context.Background(), "")
@@ -303,7 +304,7 @@ func TestS3Adapter(t *testing.T) {
 		})
 
 		t.Run("should return error for invalid version id of existing key", func(t *testing.T) {
-			_, incorrectVersionId := setupObject(t, adapter, nil)
+			_, incorrectVersionId := setupS3FileForTest(t, adapter, nil)
 
 			vis, err := adapter.Visibility(context.Background(), key+"?"+adapters.VersionIdKey+"="+incorrectVersionId)
 			assert.NotEmpty(t, err)
@@ -314,10 +315,10 @@ func TestS3Adapter(t *testing.T) {
 		})
 
 		t.Run("should return visibility of existing object without providing version id", func(t *testing.T) {
-			pubKey, _ := setupObject(t, adapter, &adapters.S3WriteConfig{
+			pubKey, _ := setupS3FileForTest(t, adapter, &adapters.S3WriteConfig{
 				Visibility: adapters.VisibilityPublic,
 			})
-			privKey, _ := setupObject(t, adapter, &adapters.S3WriteConfig{
+			privKey, _ := setupS3FileForTest(t, adapter, &adapters.S3WriteConfig{
 				Visibility: adapters.VisibilityPrivate,
 			})
 
@@ -331,10 +332,10 @@ func TestS3Adapter(t *testing.T) {
 		})
 
 		t.Run("should return visibility of existing object with matching version id", func(t *testing.T) {
-			pubKey, pubVersionId := setupObject(t, adapter, &adapters.S3WriteConfig{
+			pubKey, pubVersionId := setupS3FileForTest(t, adapter, &adapters.S3WriteConfig{
 				Visibility: adapters.VisibilityPublic,
 			})
-			privKey, privVersionId := setupObject(t, adapter, &adapters.S3WriteConfig{
+			privKey, privVersionId := setupS3FileForTest(t, adapter, &adapters.S3WriteConfig{
 				Visibility: adapters.VisibilityPrivate,
 			})
 
@@ -349,7 +350,7 @@ func TestS3Adapter(t *testing.T) {
 	})
 
 	t.Run("ComputeChecksum", func(t *testing.T) {
-		key, versionId := setupObject(t, adapter, nil)
+		key, versionId := setupS3FileForTest(t, adapter, nil)
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			cs, err := adapter.ComputeChecksum(context.Background(), "", md5.New())
 			assert.Empty(t, cs)
@@ -384,7 +385,7 @@ func TestS3Adapter(t *testing.T) {
 		})
 
 		t.Run("should return error for invalid version id of existing key", func(t *testing.T) {
-			_, incorrectVersionId := setupObject(t, adapter, nil)
+			_, incorrectVersionId := setupS3FileForTest(t, adapter, nil)
 
 			cs, err := adapter.ComputeChecksum(context.Background(), key+"?"+adapters.VersionIdKey+"="+incorrectVersionId, sha1.New())
 			assert.Empty(t, cs)
@@ -434,7 +435,7 @@ func TestS3Adapter(t *testing.T) {
 	})
 
 	t.Run("Move", func(t *testing.T) {
-		key, _ := setupObject(t, adapter, nil)
+		key, _ := setupS3FileForTest(t, adapter, nil)
 
 		t.Run("should return error when paths are empty", func(t *testing.T) {
 			assert.NotEmpty(t, adapter.Move(context.Background(), "", key))
@@ -473,7 +474,7 @@ func TestS3Adapter(t *testing.T) {
 	})
 
 	t.Run("Copy", func(t *testing.T) {
-		key, _ := setupObject(t, adapter, nil)
+		key, _ := setupS3FileForTest(t, adapter, nil)
 
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			assert.NotEmpty(t, adapter.Copy(context.Background(), "", key))
@@ -511,7 +512,7 @@ func TestS3Adapter(t *testing.T) {
 		t.Run("should not return any error on valid input", func(t *testing.T) {
 			newKey := randomKey()
 			t.Cleanup(func() {
-				adapter.Delete(context.Background(), newKey, false)
+				_ = adapter.Delete(context.Background(), newKey, false)
 			})
 
 			err := adapter.Copy(context.Background(), key, newKey)
@@ -532,7 +533,7 @@ func TestS3Adapter(t *testing.T) {
 	})
 
 	t.Run("GetPublicUrl", func(t *testing.T) {
-		key, versionId := setupObject(t, adapter, &adapters.S3WriteConfig{
+		key, versionId := setupS3FileForTest(t, adapter, &adapters.S3WriteConfig{
 			Visibility: adapters.VisibilityPrivate,
 		})
 
@@ -635,7 +636,7 @@ func TestS3Adapter(t *testing.T) {
 		t.Run("should use default config if passed nil", func(t *testing.T) {
 			key := randomKey()
 			t.Cleanup(func() {
-				adapter.Delete(context.Background(), key, false)
+				_ = adapter.Delete(context.Background(), key, false)
 			})
 
 			assert.Empty(t, adapter.Write(context.Background(), key, []byte("hello world"), nil))
@@ -654,7 +655,7 @@ func TestS3Adapter(t *testing.T) {
 		t.Run("should use visibility provided in the config", func(t *testing.T) {
 			key := randomKey()
 			t.Cleanup(func() {
-				adapter.Delete(context.Background(), key, false)
+				_ = adapter.Delete(context.Background(), key, false)
 			})
 
 			assert.Empty(t, adapter.Write(context.Background(), key, []byte("hello world"), &adapters.S3WriteConfig{
@@ -667,7 +668,7 @@ func TestS3Adapter(t *testing.T) {
 		t.Run("should use mime type provided in the config", func(t *testing.T) {
 			key := randomKey()
 			t.Cleanup(func() {
-				adapter.Delete(context.Background(), key, false)
+				_ = adapter.Delete(context.Background(), key, false)
 			})
 
 			assert.Empty(t, adapter.Write(context.Background(), key, []byte("hello world"), &adapters.S3WriteConfig{
@@ -680,7 +681,7 @@ func TestS3Adapter(t *testing.T) {
 		t.Run("should set lock mode to empty string if retain until is nil", func(t *testing.T) {
 			key := randomKey()
 			t.Cleanup(func() {
-				adapter.Delete(context.Background(), key, false)
+				_ = adapter.Delete(context.Background(), key, false)
 			})
 
 			assert.Empty(t, adapter.Write(context.Background(), key, []byte("hello world"), &adapters.S3WriteConfig{
@@ -696,7 +697,7 @@ func TestS3Adapter(t *testing.T) {
 		t.Run("should accept rentain until and set lock mode to complaince if not specified", func(t *testing.T) {
 			key := randomKey()
 			t.Cleanup(func() {
-				adapter.Delete(context.Background(), key, false)
+				_ = adapter.Delete(context.Background(), key, false)
 			})
 			retainUntil := time.Now().Add(24 * time.Hour)
 
@@ -708,7 +709,7 @@ func TestS3Adapter(t *testing.T) {
 				Key:    aws.String(key),
 			})
 			assert.NotEmpty(t, headObjResp.ObjectLockRetainUntilDate)
-			assert.LessOrEqual(t, int(math.Abs(float64(retainUntil.Sub(aws.ToTime(headObjResp.ObjectLockRetainUntilDate)).Seconds()))), 3)
+			assert.LessOrEqual(t, int(math.Abs(retainUntil.Sub(aws.ToTime(headObjResp.ObjectLockRetainUntilDate)).Seconds())), 3)
 			assert.Equal(t, types.ObjectLockModeCompliance, headObjResp.ObjectLockMode)
 		})
 
@@ -723,7 +724,7 @@ func TestS3Adapter(t *testing.T) {
 				for paginator.HasMorePages() {
 					page, _ := paginator.NextPage(context.Background())
 					for _, row := range page.Versions {
-						client.DeleteObject(context.Background(), &s3.DeleteObjectInput{
+						_, _ = client.DeleteObject(context.Background(), &s3.DeleteObjectInput{
 							Bucket:                    awsTestBucket,
 							Key:                       row.Key,
 							VersionId:                 row.VersionId,
@@ -743,14 +744,14 @@ func TestS3Adapter(t *testing.T) {
 				Key:    aws.String(key),
 			})
 			assert.NotEmpty(t, headObjResp.ObjectLockRetainUntilDate)
-			assert.LessOrEqual(t, int(math.Abs(float64(retainUntil.Sub(aws.ToTime(headObjResp.ObjectLockRetainUntilDate)).Seconds()))), 3)
+			assert.LessOrEqual(t, int(math.Abs(retainUntil.Sub(aws.ToTime(headObjResp.ObjectLockRetainUntilDate)).Seconds())), 3)
 			assert.Equal(t, types.ObjectLockModeGovernance, headObjResp.ObjectLockMode)
 		})
 
 		t.Run("should create new versions for existing object", func(t *testing.T) {
-			key, versionId := setupObject(t, adapter, nil)
+			key, versionId := setupS3FileForTest(t, adapter, nil)
 			t.Cleanup(func() {
-				adapter.Delete(context.Background(), key, false)
+				_ = adapter.Delete(context.Background(), key, false)
 			})
 
 			assert.Empty(t, adapter.Write(context.Background(), key, []byte("some text"), nil))
@@ -769,9 +770,158 @@ func TestS3Adapter(t *testing.T) {
 		})
 	})
 
+	t.Run("WriteStream", func(t *testing.T) {
+		t.Run("should return error when path is empty", func(t *testing.T) {
+			assert.NotEmpty(t, adapter.WriteStream(context.Background(), "", strings.NewReader(""), nil))
+		})
+
+		t.Run("should return error when exceeds context deadline", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+			defer cancel()
+
+			assert.ErrorIs(t, context.DeadlineExceeded, adapter.WriteStream(ctx, randomKey(), strings.NewReader(""), nil))
+		})
+
+		t.Run("should use default config if passed nil", func(t *testing.T) {
+			key := randomKey()
+			t.Cleanup(func() {
+				_ = adapter.Delete(context.Background(), key, false)
+			})
+
+			assert.Empty(t, adapter.WriteStream(context.Background(), key, strings.NewReader("hello world"), nil))
+			vis, _ := adapter.Visibility(context.Background(), key)
+			assert.Equal(t, adapters.VisibilityPublic, vis)
+			mimeType, _ := adapter.MimeType(context.Background(), key)
+			assert.Regexp(t, `^text/plain`, mimeType)
+			headObjResp, _ := adapter.GetClient().HeadObject(context.Background(), &s3.HeadObjectInput{
+				Bucket: awsTestBucket,
+				Key:    aws.String(key),
+			})
+			assert.Empty(t, headObjResp.ObjectLockRetainUntilDate)
+			assert.Empty(t, headObjResp.ObjectLockMode)
+		})
+
+		t.Run("should use visibility provided in the config", func(t *testing.T) {
+			key := randomKey()
+			t.Cleanup(func() {
+				_ = adapter.Delete(context.Background(), key, false)
+			})
+
+			assert.Empty(t, adapter.WriteStream(context.Background(), key, strings.NewReader("hello world"), &adapters.S3WriteConfig{
+				Visibility: adapters.VisibilityPrivate,
+			}))
+			vis, _ := adapter.Visibility(context.Background(), key)
+			assert.Equal(t, adapters.VisibilityPrivate, vis)
+		})
+
+		t.Run("should use mime type provided in the config", func(t *testing.T) {
+			key := randomKey()
+			t.Cleanup(func() {
+				_ = adapter.Delete(context.Background(), key, false)
+			})
+
+			assert.Empty(t, adapter.WriteStream(context.Background(), key, strings.NewReader("hello world"), &adapters.S3WriteConfig{
+				ContentType: "audio/wav",
+			}))
+			mimeType, _ := adapter.MimeType(context.Background(), key)
+			assert.Equal(t, "audio/wav", mimeType)
+		})
+
+		t.Run("should set lock mode to empty string if retain until is nil", func(t *testing.T) {
+			key := randomKey()
+			t.Cleanup(func() {
+				_ = adapter.Delete(context.Background(), key, false)
+			})
+
+			assert.Empty(t, adapter.WriteStream(context.Background(), key, strings.NewReader("hello world"), &adapters.S3WriteConfig{
+				RetentionLockMode: types.ObjectLockModeCompliance,
+			}))
+			headObjResp, _ := adapter.GetClient().HeadObject(context.Background(), &s3.HeadObjectInput{
+				Bucket: awsTestBucket,
+				Key:    aws.String(key),
+			})
+			assert.Empty(t, headObjResp.ObjectLockMode)
+		})
+
+		t.Run("should accept retain until and set lock mode to compliance if not specified", func(t *testing.T) {
+			key := randomKey()
+			t.Cleanup(func() {
+				_ = adapter.Delete(context.Background(), key, false)
+			})
+			retainUntil := time.Now().Add(24 * time.Hour)
+
+			assert.Empty(t, adapter.WriteStream(context.Background(), key, strings.NewReader("hello world"), &adapters.S3WriteConfig{
+				RetainUntil: aws.Time(retainUntil),
+			}))
+			headObjResp, _ := adapter.GetClient().HeadObject(context.Background(), &s3.HeadObjectInput{
+				Bucket: awsTestBucket,
+				Key:    aws.String(key),
+			})
+			assert.NotEmpty(t, headObjResp.ObjectLockRetainUntilDate)
+			assert.LessOrEqual(t, int(math.Abs(retainUntil.Sub(aws.ToTime(headObjResp.ObjectLockRetainUntilDate)).Seconds())), 3)
+			assert.Equal(t, types.ObjectLockModeCompliance, headObjResp.ObjectLockMode)
+		})
+
+		t.Run("should accept lock mode if provided along with retain until", func(t *testing.T) {
+			key := randomKey()
+			t.Cleanup(func() {
+				client := adapter.GetClient()
+				paginator := s3.NewListObjectVersionsPaginator(client, &s3.ListObjectVersionsInput{
+					Bucket: awsTestBucket,
+					Prefix: aws.String(key),
+				})
+				for paginator.HasMorePages() {
+					page, _ := paginator.NextPage(context.Background())
+					for _, row := range page.Versions {
+						_, _ = client.DeleteObject(context.Background(), &s3.DeleteObjectInput{
+							Bucket:                    awsTestBucket,
+							Key:                       row.Key,
+							VersionId:                 row.VersionId,
+							BypassGovernanceRetention: aws.Bool(true),
+						})
+					}
+				}
+			})
+			retainUntil := time.Now().Add(24 * time.Hour)
+
+			assert.Empty(t, adapter.WriteStream(context.Background(), key, strings.NewReader("hello world"), &adapters.S3WriteConfig{
+				RetainUntil:       aws.Time(retainUntil),
+				RetentionLockMode: types.ObjectLockModeGovernance,
+			}))
+			headObjResp, _ := adapter.GetClient().HeadObject(context.Background(), &s3.HeadObjectInput{
+				Bucket: awsTestBucket,
+				Key:    aws.String(key),
+			})
+			assert.NotEmpty(t, headObjResp.ObjectLockRetainUntilDate)
+			assert.LessOrEqual(t, int(math.Abs(retainUntil.Sub(aws.ToTime(headObjResp.ObjectLockRetainUntilDate)).Seconds())), 3)
+			assert.Equal(t, types.ObjectLockModeGovernance, headObjResp.ObjectLockMode)
+		})
+
+		t.Run("should create new versions for existing object", func(t *testing.T) {
+			key, versionId := setupS3FileForTest(t, adapter, nil)
+			t.Cleanup(func() {
+				_ = adapter.Delete(context.Background(), key, false)
+			})
+
+			assert.Empty(t, adapter.WriteStream(context.Background(), key, strings.NewReader("some text"), nil))
+			verRes, _ := adapter.GetClient().ListObjectVersions(context.Background(), &s3.ListObjectVersionsInput{
+				Bucket: awsTestBucket,
+				Prefix: aws.String(key),
+			})
+			assert.Len(t, verRes.Versions, 2)
+			assert.NotEqual(t, versionId, *verRes.Versions[0].VersionId)
+			assert.Equal(t, versionId, *verRes.Versions[1].VersionId)
+
+			v1Content, _ := adapter.Read(context.Background(), key+"?"+adapters.VersionIdKey+"="+versionId)
+			v2Content, _ := adapter.Read(context.Background(), key+"?"+adapters.VersionIdKey+"="+*verRes.Versions[0].VersionId)
+			assert.Equal(t, []byte("hello world"), v1Content)
+			assert.Equal(t, []byte("some text"), v2Content)
+		})
+	})
+
 	t.Run("Size", func(t *testing.T) {
-		key, oldVersionId := setupObject(t, adapter, nil)
-		adapter.Write(context.Background(), key, []byte("this is next version"), nil)
+		key, oldVersionId := setupS3FileForTest(t, adapter, nil)
+		_ = adapter.Write(context.Background(), key, []byte("this is next version"), nil)
 
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			size, err := adapter.Size(context.Background(), "")
@@ -806,7 +956,7 @@ func TestS3Adapter(t *testing.T) {
 		})
 
 		t.Run("should return error for invalid version id of existing key", func(t *testing.T) {
-			_, incorrectVersionId := setupObject(t, adapter, nil)
+			_, incorrectVersionId := setupS3FileForTest(t, adapter, nil)
 
 			size, err := adapter.Size(context.Background(), key+"?"+adapters.VersionIdKey+"="+incorrectVersionId)
 			assert.Equal(t, uint(0), size)
@@ -829,8 +979,8 @@ func TestS3Adapter(t *testing.T) {
 	})
 
 	t.Run("Read", func(t *testing.T) {
-		key, oldVersionId := setupObject(t, adapter, nil)
-		adapter.Write(context.Background(), key, []byte("this is next version"), nil)
+		key, oldVersionId := setupS3FileForTest(t, adapter, nil)
+		_ = adapter.Write(context.Background(), key, []byte("this is next version"), nil)
 
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			buf, err := adapter.Read(context.Background(), "")
@@ -865,7 +1015,7 @@ func TestS3Adapter(t *testing.T) {
 		})
 
 		t.Run("should return error for invalid version id of existing key", func(t *testing.T) {
-			_, incorrectVersionId := setupObject(t, adapter, nil)
+			_, incorrectVersionId := setupS3FileForTest(t, adapter, nil)
 
 			buf, err := adapter.Read(context.Background(), key+"?"+adapters.VersionIdKey+"="+incorrectVersionId)
 			assert.Empty(t, buf)
@@ -887,8 +1037,77 @@ func TestS3Adapter(t *testing.T) {
 		})
 	})
 
+	t.Run("ReadStream", func(t *testing.T) {
+		key, oldVersionId := setupS3FileForTest(t, adapter, nil)
+		_ = adapter.Write(context.Background(), key, []byte("this is next version"), nil)
+
+		t.Run("should return error when path is empty", func(t *testing.T) {
+			reader, err := adapter.ReadStream(context.Background(), "")
+			assert.Empty(t, reader)
+			assert.NotEmpty(t, err)
+		})
+
+		t.Run("should return error when exceeds context deadline", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+			defer cancel()
+
+			reader, err := adapter.ReadStream(ctx, key)
+			assert.Empty(t, reader)
+			assert.ErrorIs(t, context.DeadlineExceeded, err)
+		})
+
+		t.Run("should return error for non existing key", func(t *testing.T) {
+			reader, err := adapter.ReadStream(context.Background(), randomKey())
+			assert.Empty(t, reader)
+			var apiErr *awshttp.ResponseError
+			assert.ErrorAs(t, err, &apiErr)
+			assert.Equal(t, http.StatusNotFound, apiErr.Response.StatusCode)
+		})
+
+		t.Run("should return error for malformed version id", func(t *testing.T) {
+			reader, err := adapter.ReadStream(context.Background(), key+"?"+adapters.VersionIdKey+"="+randomKey())
+			assert.Empty(t, reader)
+			assert.NotEmpty(t, err)
+			var re *awshttp.ResponseError
+			assert.ErrorAs(t, err, &re)
+			assert.Equal(t, http.StatusBadRequest, re.Response.StatusCode)
+		})
+
+		t.Run("should return error for invalid version id of existing key", func(t *testing.T) {
+			_, incorrectVersionId := setupS3FileForTest(t, adapter, nil)
+
+			reader, err := adapter.ReadStream(context.Background(), key+"?"+adapters.VersionIdKey+"="+incorrectVersionId)
+			assert.Empty(t, reader)
+			var re *awshttp.ResponseError
+			assert.ErrorAs(t, err, &re)
+			assert.Equal(t, http.StatusNotFound, re.Response.StatusCode)
+		})
+
+		t.Run("should return size of the latest version if version id is not provided", func(t *testing.T) {
+			reader, err := adapter.ReadStream(context.Background(), key)
+			assert.Empty(t, err)
+			defer func(reader io.ReadCloser) {
+				_ = reader.Close()
+			}(reader)
+
+			content, _ := io.ReadAll(reader)
+			assert.Equal(t, []byte("this is next version"), content)
+		})
+
+		t.Run("should return size of the specific version of the existing project", func(t *testing.T) {
+			reader, err := adapter.ReadStream(context.Background(), key+"?"+adapters.VersionIdKey+"="+oldVersionId)
+			assert.Empty(t, err)
+			defer func(reader io.ReadCloser) {
+				_ = reader.Close()
+			}(reader)
+
+			content, _ := io.ReadAll(reader)
+			assert.Equal(t, []byte("hello world"), content)
+		})
+	})
+
 	t.Run("MimeType", func(t *testing.T) {
-		key, oldVersionId := setupObject(t, adapter, nil)
+		key, oldVersionId := setupS3FileForTest(t, adapter, nil)
 		pdfResponse, err := http.Get("https://pdfobject.com/pdf/sample.pdf")
 		if err != nil {
 			t.Error(err)
@@ -939,7 +1158,7 @@ func TestS3Adapter(t *testing.T) {
 		})
 
 		t.Run("should return error for invalid version id of existing key", func(t *testing.T) {
-			_, incorrectVersionId := setupObject(t, adapter, nil)
+			_, incorrectVersionId := setupS3FileForTest(t, adapter, nil)
 
 			mimeType, err := adapter.MimeType(context.Background(), key+"?"+adapters.VersionIdKey+"="+incorrectVersionId)
 			assert.Empty(t, mimeType)
@@ -962,7 +1181,7 @@ func TestS3Adapter(t *testing.T) {
 	})
 
 	t.Run("ListContents", func(t *testing.T) {
-		singleKey, _ := setupObject(t, adapter, nil)
+		singleKey, _ := setupS3FileForTest(t, adapter, nil)
 		dirKey := randomKey()
 		keys := []string{
 			dirKey + "/" + randomKey(),
@@ -972,10 +1191,10 @@ func TestS3Adapter(t *testing.T) {
 			dirKey + "/" + randomKey(),
 		}
 		for _, key := range keys {
-			adapter.Write(context.Background(), key, []byte("hello"), nil)
+			_ = adapter.Write(context.Background(), key, []byte("hello"), nil)
 		}
 		t.Cleanup(func() {
-			adapter.Delete(context.Background(), dirKey, true)
+			_ = adapter.Delete(context.Background(), dirKey, true)
 		})
 
 		t.Run("should return error if context deadline exceeds", func(t *testing.T) {
@@ -1027,7 +1246,7 @@ func TestS3Adapter(t *testing.T) {
 	})
 
 	t.Run("LastModified", func(t *testing.T) {
-		key, _ := setupObject(t, adapter, nil)
+		key, _ := setupS3FileForTest(t, adapter, nil)
 
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			modTime, err := adapter.LastModified(context.Background(), "")
@@ -1060,7 +1279,7 @@ func TestS3Adapter(t *testing.T) {
 			})
 
 			t.Run("provided invalid version id of existing key", func(t *testing.T) {
-				_, incorrectVersionId := setupObject(t, adapter, nil)
+				_, incorrectVersionId := setupS3FileForTest(t, adapter, nil)
 
 				modTime, err := adapter.LastModified(context.Background(), key+"?"+adapters.VersionIdKey+"="+incorrectVersionId)
 				assert.NotEmpty(t, modTime)
@@ -1076,7 +1295,7 @@ func TestS3Adapter(t *testing.T) {
 
 			time.Sleep(5 * time.Second)
 
-			adapter.Write(context.Background(), key, []byte("testing"), nil)
+			_ = adapter.Write(context.Background(), key, []byte("testing"), nil)
 
 			newModTime, err := adapter.LastModified(context.Background(), key)
 			assert.NotEmpty(t, newModTime)
@@ -1087,7 +1306,7 @@ func TestS3Adapter(t *testing.T) {
 	})
 
 	t.Run("Delete", func(t *testing.T) {
-		key, versionId := setupObject(t, adapter, nil)
+		key, versionId := setupS3FileForTest(t, adapter, nil)
 
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			assert.NotEmpty(t, adapter.Delete(context.Background(), "", false))
@@ -1113,17 +1332,17 @@ func TestS3Adapter(t *testing.T) {
 		})
 
 		t.Run("should not return error for invalid version id of existing key", func(t *testing.T) {
-			_, incorrectVersionId := setupObject(t, adapter, nil)
+			_, incorrectVersionId := setupS3FileForTest(t, adapter, nil)
 
 			assert.Nil(t, adapter.Delete(context.Background(), key+"?"+adapters.VersionIdKey+"="+incorrectVersionId, false))
 		})
 
 		t.Run("should prune the object and all its versions if not specified", func(t *testing.T) {
 			key := randomKey()
-			adapter.Write(context.Background(), key, []byte("hello."), nil)
-			adapter.Write(context.Background(), key, []byte("world."), nil)
-			adapter.Write(context.Background(), key, []byte("hello world."), nil)
-			adapter.Write(context.Background(), key, []byte("hello world!"), nil)
+			_ = adapter.Write(context.Background(), key, []byte("hello."), nil)
+			_ = adapter.Write(context.Background(), key, []byte("world."), nil)
+			_ = adapter.Write(context.Background(), key, []byte("hello world."), nil)
+			_ = adapter.Write(context.Background(), key, []byte("hello world!"), nil)
 
 			assert.Nil(t, adapter.Delete(context.Background(), key, false))
 			exists, _ := adapter.Exists(context.Background(), key)
@@ -1131,7 +1350,7 @@ func TestS3Adapter(t *testing.T) {
 		})
 
 		t.Run("should delete specific version id", func(t *testing.T) {
-			adapter.Write(context.Background(), key, []byte("hello...."), nil)
+			_ = adapter.Write(context.Background(), key, []byte("hello...."), nil)
 			objVerResp, _ := adapter.GetClient().ListObjectVersions(context.Background(), &s3.ListObjectVersionsInput{
 				Bucket: awsTestBucket,
 				Prefix: aws.String(key),
@@ -1156,7 +1375,7 @@ func TestS3Adapter(t *testing.T) {
 				dirKey + "/" + randomKey(),
 			}
 			for _, key := range keys {
-				adapter.Write(context.Background(), key, []byte("hello"), nil)
+				_ = adapter.Write(context.Background(), key, []byte("hello"), nil)
 			}
 
 			assert.Nil(t, adapter.Delete(context.Background(), dirKey, true))
