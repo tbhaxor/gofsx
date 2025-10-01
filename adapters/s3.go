@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/gabriel-vasile/mimetype"
@@ -34,7 +35,7 @@ func validateAndParseS3Path(path string) (*string, *string, error) {
 	}
 	parsedPath := strings.TrimLeft(strings.TrimSpace(parsedUrl.Path), "/")
 	if len(parsedPath) == 0 {
-		return nil, nil, errors.New("object key is emptry")
+		return nil, nil, errors.New("object key is empty")
 	}
 	versionId := strings.TrimLeft(strings.TrimSpace(parsedUrl.Query().Get(VersionIdKey)), "/")
 	if len(versionId) == 0 {
@@ -301,19 +302,25 @@ func (a *s3adapter) MimeType(ctx context.Context, path string) (string, error) {
 		})
 		if err != nil {
 			errChan <- err
-		} else if response.ContentType != nil {
+			return
+		} else if response.ContentType != nil && *response.ContentType != "" {
 			mimeChan <- *response.ContentType
+			return
+		}
+
+		reader, err := a.ReadStream(ctx, path)
+		if err != nil {
+			errChan <- err
+			return
+		}
+		defer func(reader io.ReadCloser) {
+			_ = reader.Close()
+		}(reader)
+
+		if mimeType, err := mimetype.DetectReader(reader); err != nil {
+			errChan <- err
 		} else {
-			content, err := a.Read(ctx, path)
-			if err != nil {
-				errChan <- err
-			}
-			mime := mimetype.Detect(content)
-			if mime == nil {
-				errChan <- errors.New("mime-type could not be found")
-			} else {
-				mimeChan <- mime.String()
-			}
+			mimeChan <- mimeType.String()
 		}
 	}()
 
@@ -321,7 +328,23 @@ func (a *s3adapter) MimeType(ctx context.Context, path string) (string, error) {
 }
 
 func (a *s3adapter) Read(ctx context.Context, path string) ([]byte, error) {
-	contentChan, errChan := makeValueErrChans[[]byte]()
+	reader, err := a.ReadStream(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	defer func(reader io.ReadCloser) {
+		_ = reader.Close()
+	}(reader)
+
+	if content, err := io.ReadAll(reader); err != nil {
+		return nil, err
+	} else {
+		return content, nil
+	}
+}
+
+func (a *s3adapter) ReadStream(ctx context.Context, path string) (io.ReadCloser, error) {
+	readerChan, errChan := makeValueErrChans[io.ReadCloser]()
 
 	s3Key, versionId, err := validateAndParseS3Path(path)
 	if err != nil {
@@ -330,26 +353,21 @@ func (a *s3adapter) Read(ctx context.Context, path string) ([]byte, error) {
 
 	go func() {
 		defer close(errChan)
-		defer close(contentChan)
+		defer close(readerChan)
 
-		response, err := a.client.GetObject(ctx, &s3.GetObjectInput{
+		if response, err := a.client.GetObject(ctx, &s3.GetObjectInput{
 			Bucket:    aws.String(a.bucketName),
 			Key:       s3Key,
 			VersionId: versionId,
-		})
-		if err != nil {
+		}); err != nil {
 			errChan <- err
 		} else {
-			content, err := io.ReadAll(response.Body)
-			if err != nil {
-				errChan <- err
-			} else {
-				contentChan <- content
-			}
+			readerChan <- response.Body
 		}
 	}()
 
-	return waitForValueOrErr(ctx, contentChan, errChan)
+	return waitForValueOrErr(ctx, readerChan, errChan)
+
 }
 
 func (a *s3adapter) Size(ctx context.Context, path string) (uint, error) {
@@ -387,16 +405,18 @@ func (a *s3adapter) Size(ctx context.Context, path string) (uint, error) {
 }
 
 func (a *s3adapter) Write(ctx context.Context, path string, content []byte, config *S3WriteConfig) error {
+	return a.WriteStream(ctx, path, bytes.NewBuffer(content), config)
+}
+
+func (a *s3adapter) WriteStream(ctx context.Context, path string, stream io.Reader, config *S3WriteConfig) error {
 	errChan := makeErrChan()
 
 	if config == nil {
-		config = &S3WriteConfig{
-			Visibility: VisibilityPublic,
-		}
-	} else if config.Visibility == "" {
+		config = &S3WriteConfig{}
+	}
+	if config.Visibility == "" {
 		config.Visibility = VisibilityPublic
 	}
-
 	if config.RetainUntil == nil {
 		config.RetentionLockMode = ""
 	} else if config.RetentionLockMode == "" {
@@ -409,17 +429,13 @@ func (a *s3adapter) Write(ctx context.Context, path string, content []byte, conf
 	go func() {
 		defer close(errChan)
 
-		if config.ContentType == "" {
-			mime := mimetype.Detect(content)
-			if mime != nil {
-				config.ContentType = mime.String()
-			}
-		}
-		_, err := a.client.PutObject(ctx, &s3.PutObjectInput{
+		uploader := manager.NewUploader(a.client)
+
+		_, err := uploader.Upload(ctx, &s3.PutObjectInput{
 			Bucket:                    aws.String(a.bucketName),
 			Key:                       s3Key,
 			ACL:                       a.visibilityToACL[config.Visibility],
-			Body:                      bytes.NewBuffer(content),
+			Body:                      stream,
 			ContentType:               aws.String(config.ContentType),
 			ObjectLockRetainUntilDate: config.RetainUntil,
 			ObjectLockMode:            config.RetentionLockMode,
@@ -446,7 +462,7 @@ func (a *s3adapter) GetPublicUrl(ctx context.Context, path string, config S3Publ
 	if config.Expiry != nil && time.Until(*config.Expiry) > 0 {
 		options = append(options, s3.WithPresignExpires(time.Until(*config.Expiry)))
 	}
-	presigner := s3.NewPresignClient(a.client)
+	presignClient := s3.NewPresignClient(a.client)
 	method := strings.TrimSpace(strings.ToUpper(config.Method))
 
 	go func() {
@@ -455,7 +471,7 @@ func (a *s3adapter) GetPublicUrl(ctx context.Context, path string, config S3Publ
 
 		switch method {
 		case http.MethodGet:
-			response, err := presigner.PresignGetObject(ctx,
+			response, err := presignClient.PresignGetObject(ctx,
 				&s3.GetObjectInput{
 					Bucket:    aws.String(a.bucketName),
 					Key:       s3Key,
@@ -470,7 +486,7 @@ func (a *s3adapter) GetPublicUrl(ctx context.Context, path string, config S3Publ
 			}
 
 		case http.MethodPut:
-			response, err := presigner.PresignPutObject(ctx,
+			response, err := presignClient.PresignPutObject(ctx,
 				&s3.PutObjectInput{
 					Bucket: aws.String(a.bucketName),
 					Key:    s3Key,
@@ -490,7 +506,7 @@ func (a *s3adapter) GetPublicUrl(ctx context.Context, path string, config S3Publ
 	return waitForValueOrErr(ctx, urlChan, errChan)
 }
 
-func (a *s3adapter) GetTemporaryUrl(ctx context.Context, path string, config any) (string, error) {
+func (a *s3adapter) GetTemporaryUrl(_ context.Context, _ string, _ any) (string, error) {
 	return "", errors.New("use GetPublicUrl instead")
 }
 
@@ -526,7 +542,7 @@ func (a *s3adapter) Copy(ctx context.Context, sourcePath string, destPath string
 
 func (a *s3adapter) Move(ctx context.Context, sourcePath string, destPath string) error {
 	// RenameObject works only with directory buckets
-	// It's not the platform agnostic
+	// It's not the platform-agnostic
 	if err := a.Copy(ctx, sourcePath, destPath); err != nil {
 		return err
 	} else if err := a.Delete(ctx, sourcePath, false); err != nil {
@@ -593,7 +609,7 @@ func (a *s3adapter) Visibility(ctx context.Context, path string) (VisibilityMode
 
 		for _, grant := range objAcl.Grants {
 			if grant.Grantee != nil && grant.Grantee.URI != nil &&
-				*grant.Grantee.URI == "http://acs.amazonaws.com/groups/global/AllUsers" &&
+				strings.HasSuffix(aws.ToString(grant.Grantee.URI), "AllUsers") &&
 				grant.Permission == "READ" {
 				visChan <- VisibilityPublic
 				return

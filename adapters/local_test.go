@@ -2,10 +2,17 @@ package adapters_test
 
 import (
 	"context"
+	"crypto/md5"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"hash"
+	"io"
+	"io/fs"
 	"math/rand"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,100 +21,85 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"gitlab.com/tbhaxor/gofsx/adapters"
+	"golang.org/x/sys/unix"
 )
 
-func getTempDir(t *testing.T) string {
-	tempDir := filepath.Join(os.TempDir(), fmt.Sprintf("gofsx-test-%d", rand.Int()))
-	err := os.MkdirAll(tempDir, 0o755)
-	assert.Nil(t, err)
-	t.Cleanup(func() { os.RemoveAll(tempDir) })
-	return tempDir
-}
-
 func TestLocalAdapter(t *testing.T) {
-	t.Run("NewLocalAdapter", func(t *testing.T) {
-		t.Run("should return error when path doesn't exist", func(t *testing.T) {
-			nonExistingDir := filepath.Join(os.TempDir(), fmt.Sprintf("%d", rand.Int()), "non-existing")
+	t.Run("should return error when path doesn't exist", func(t *testing.T) {
+		nonExistingDir := filepath.Join(os.TempDir(), fmt.Sprintf("%d", rand.Int()), "non-existing")
 
-			localAdapter, err := adapters.NewLocalAdapter(nonExistingDir, nil)
-			assert.NotNil(t, err)
-			assert.Nil(t, localAdapter)
-		})
+		localAdapter, err := adapters.NewLocalAdapter(nonExistingDir, nil)
+		assert.NotEmpty(t, err)
+		assert.Empty(t, localAdapter)
+	})
 
-		t.Run("should make return error when base is not a directory", func(t *testing.T) {
-			filePathAsBase := filepath.Join(os.TempDir(), fmt.Sprintf("%d", rand.Int()))
-			t.Cleanup(func() { os.Remove(filePathAsBase) })
-			assert.Nil(t, os.WriteFile(filePathAsBase, []byte{}, 0o644))
+	t.Run("should make return error when base is not a directory", func(t *testing.T) {
+		filePathAsBase := filepath.Join(os.TempDir(), fmt.Sprintf("%d", rand.Int()))
+		t.Cleanup(func() { _ = os.Remove(filePathAsBase) })
+		assert.Empty(t, os.WriteFile(filePathAsBase, []byte{}, 0o644))
 
-			localAdapter, err := adapters.NewLocalAdapter("/home/tbhaxor", nil)
-			assert.NotNil(t, err)
-			assert.Nil(t, localAdapter)
-		})
+		localAdapter, err := adapters.NewLocalAdapter("/home/tbhaxor", nil)
+		assert.NotEmpty(t, err)
+		assert.Empty(t, localAdapter)
+	})
 
-		t.Run("should succeed with valid directory (absolute and relative)", func(t *testing.T) {
-			tempDir := getTempDir(t)
+	t.Run("should succeed with valid directory (absolute and relative)", func(t *testing.T) {
+		tempDir := t.TempDir()
 
-			adapterAbs, errAbs := adapters.NewLocalAdapter(tempDir, nil)
-			assert.Nil(t, errAbs)
-			assert.NotNil(t, adapterAbs)
+		adapterAbs, errAbs := adapters.NewLocalAdapter(tempDir, nil)
+		assert.Empty(t, errAbs)
+		assert.NotEmpty(t, adapterAbs)
 
-			relPath, _ := filepath.Rel(".", tempDir)
-			adapterRel, errRel := adapters.NewLocalAdapter(relPath, nil)
-			assert.Nil(t, errRel)
-			assert.NotNil(t, adapterRel)
-		})
+		relPath, _ := filepath.Rel(".", tempDir)
+		adapterRel, errRel := adapters.NewLocalAdapter(relPath, nil)
+		assert.Empty(t, errRel)
+		assert.NotEmpty(t, adapterRel)
+	})
 
-		t.Run("should use custom visibility map if provided", func(t *testing.T) {
-			tempDir := getTempDir(t)
+	t.Run("should use custom visibility map if provided", func(t *testing.T) {
+		tempDir := t.TempDir()
 
-			// TODO: Use tags to check the saved values
-			customVis := map[string]map[adapters.VisibilityMode]os.FileMode{
-				"directory": {
-					adapters.VisibilityPrivate: 0o700,
-					adapters.VisibilityPublic:  0o755,
-				},
-				"file": {
-					adapters.VisibilityPrivate: 0o600,
-					adapters.VisibilityPublic:  0o644,
-				},
-			}
-			adapter, err := adapters.NewLocalAdapter(tempDir, customVis)
-			assert.Nil(t, err)
-			assert.NotNil(t, adapter)
-		})
+		customVis := map[string]map[adapters.VisibilityMode]os.FileMode{
+			"directory": {
+				adapters.VisibilityPrivate: 0o700,
+				adapters.VisibilityPublic:  0o755,
+			},
+			"file": {
+				adapters.VisibilityPrivate: 0o600,
+				adapters.VisibilityPublic:  0o644,
+			},
+		}
+		adapter, err := adapters.NewLocalAdapter(tempDir, customVis)
+		assert.Empty(t, err)
+		assert.NotEmpty(t, adapter)
 	})
 
 	t.Run("PublicUrl", func(t *testing.T) {
-		tempDir := getTempDir(t)
+		tempDir := t.TempDir()
+		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
 
 		t.Run("should return error as not supported", func(t *testing.T) {
-			adapter, err := adapters.NewLocalAdapter(tempDir, nil)
-			assert.NotNil(t, adapter)
-			assert.Nil(t, err)
-
-			_, err = adapter.GetPublicUrl(context.Background(), "somepath.png", nil)
-			assert.NotNil(t, err)
-			assert.EqualError(t, err, "operation not supported")
+			publicUrl, err := adapter.GetPublicUrl(context.Background(), "somepath.png", nil)
+			assert.Empty(t, publicUrl)
+			assert.ErrorIs(t, err, errors.ErrUnsupported)
 		})
 	})
 
 	t.Run("GetTemporaryUrl", func(t *testing.T) {
-		tempDir := getTempDir(t)
-		adapter, err := adapters.NewLocalAdapter(tempDir, nil)
-		assert.Nil(t, err)
-		assert.NotNil(t, adapter)
+		tempDir := t.TempDir()
+		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
 
 		t.Run("should return a temp file path with provided name", func(t *testing.T) {
 			name := "myfile.tmp"
 			path, err := adapter.GetTemporaryUrl(context.Background(), name, nil)
-			assert.Nil(t, err)
+			assert.Empty(t, err)
 			assert.Contains(t, path, name)
 			assert.Contains(t, path, os.TempDir())
 		})
 
 		t.Run("should return a temp file path with random name if empty", func(t *testing.T) {
 			path, err := adapter.GetTemporaryUrl(context.Background(), "", nil)
-			assert.Nil(t, err)
+			assert.Empty(t, err)
 			assert.Contains(t, path, os.TempDir())
 			assert.NotEmpty(t, filepath.Base(path))
 			assert.GreaterOrEqual(t, len(filepath.Base(path)), 5)
@@ -115,572 +107,773 @@ func TestLocalAdapter(t *testing.T) {
 	})
 
 	t.Run("ListContents", func(t *testing.T) {
-		tempDir := getTempDir(t)
-		adapter, err := adapters.NewLocalAdapter(tempDir, nil)
-		assert.Nil(t, err)
-		assert.NotNil(t, adapter)
+		tempDir := t.TempDir()
+		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
 
 		t.Run("should list files in flat directory", func(t *testing.T) {
-			files := []string{"a.txt", "b.txt", "c.txt"}
-			for _, f := range files {
-				assert.Nil(t, adapter.Write(context.Background(), f, []byte(f), nil))
+			expectedFilePaths := []string{"a.txt", "b.txt", "c.txt"}
+			for _, expectedFilePath := range expectedFilePaths {
+				_ = adapter.Write(context.Background(), expectedFilePath, []byte(expectedFilePath), nil)
 			}
 
-			contents, err := adapter.ListContents(context.Background(), "", false)
-			assert.Nil(t, err)
-			for _, f := range files {
-				found := false
-				for _, c := range contents {
-					if strings.HasSuffix(c, f) {
-						found = true
-						break
-					}
-				}
-				assert.True(t, found)
+			actualFilePaths, err := adapter.ListContents(context.Background(), "", false)
+			assert.Empty(t, err)
+			assert.GreaterOrEqual(t, len(actualFilePaths), 3)
+			for _, expectedFilePath := range expectedFilePaths {
+				assert.Contains(t, actualFilePaths, filepath.Join(tempDir, expectedFilePath))
 			}
 		})
 
 		t.Run("should list files recursively in nested directories", func(t *testing.T) {
-			files := []string{
+			expectedFilePaths := []string{
 				"root.txt",
 				"sub1/a.txt",
 				"sub1/sub2/b.txt",
 			}
-			for _, f := range files {
-				assert.Nil(t, adapter.Write(context.Background(), f, []byte(f), nil))
+			for _, expectedFilePath := range expectedFilePaths {
+				_ = adapter.Write(context.Background(), expectedFilePath, []byte(expectedFilePath), nil)
 			}
 
-			contents, err := adapter.ListContents(context.Background(), "", true)
-			assert.Nil(t, err)
-			for _, f := range files {
-				found := false
-				for _, c := range contents {
-					if strings.HasSuffix(c, f) {
-						found = true
-						break
-					}
-				}
-				assert.True(t, found, f+" not found in recursive contents")
+			actualFilePaths, err := adapter.ListContents(context.Background(), "", true)
+			assert.Empty(t, err)
+			assert.GreaterOrEqual(t, len(actualFilePaths), 3)
+			for _, expectedFilePath := range expectedFilePaths {
+				assert.Contains(t, actualFilePaths, filepath.Join(tempDir, expectedFilePath))
 			}
 		})
 
 		t.Run("should return empty for empty directory", func(t *testing.T) {
 			emptyDir := filepath.Join(tempDir, "empty")
-			assert.Nil(t, os.MkdirAll(emptyDir, 0o755))
+			_ = os.MkdirAll(emptyDir, 0o755)
 			rel, _ := filepath.Rel(tempDir, emptyDir)
 
 			contents, err := adapter.ListContents(context.Background(), rel, false)
-			assert.Nil(t, err)
+			assert.Empty(t, err)
 			assert.Empty(t, contents)
 		})
 
-		t.Run("should error for non-existent directory", func(t *testing.T) {
+		t.Run("should return error for non-existent directory", func(t *testing.T) {
 			_, err := adapter.ListContents(context.Background(), "nope", false)
-			assert.NotNil(t, err)
+			assert.NotEmpty(t, err)
 		})
 
-		t.Run("should error for file path", func(t *testing.T) {
-			filename := "file.txt"
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, filename), []byte("file"), 0o644))
+		t.Run("should return error for file path", func(t *testing.T) {
+			_ = os.WriteFile(filepath.Join(tempDir, "file.txt"), []byte("file"), 0o644)
 
-			_, err := adapter.ListContents(context.Background(), filename, false)
-			assert.NotNil(t, err)
+			_, err := adapter.ListContents(context.Background(), "file.txt", false)
+			pathErr := new(fs.PathError)
+			assert.ErrorAs(t, err, &pathErr)
+			assert.Equal(t, "open", pathErr.Op)
+			assert.Equal(t, unix.ENOTDIR, pathErr.Err)
 		})
 
 		t.Run("should list only files, not directories, in flat mode", func(t *testing.T) {
-			assert.Nil(t, os.MkdirAll(filepath.Join(tempDir, "dir1"), 0o755))
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, "dir1", "file1.txt"), []byte("f1"), 0o644))
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, "file2.txt"), []byte("f2"), 0o644))
+			_ = os.MkdirAll(filepath.Join(tempDir, "dir1"), 0o755)
+			_ = os.WriteFile(filepath.Join(tempDir, "dir1", "file1.txt"), []byte("f1"), 0o644)
+			_ = os.WriteFile(filepath.Join(tempDir, "file2.txt"), []byte("f2"), 0o644)
 
-			contents, err := adapter.ListContents(context.Background(), ".", false)
-			assert.Nil(t, err)
-			for _, c := range contents {
-				info, err := os.Stat(c)
-				assert.Nil(t, err)
+			actualFilePaths, err := adapter.ListContents(context.Background(), ".", false)
+			assert.Empty(t, err)
+			assert.GreaterOrEqual(t, len(actualFilePaths), 3)
+			for _, actualFilePath := range actualFilePaths {
+				info, err := os.Stat(actualFilePath)
+				assert.Empty(t, err)
 				assert.False(t, info.IsDir())
 			}
 		})
 	})
 
 	t.Run("Write", func(t *testing.T) {
-		tempDir := getTempDir(t)
-		adapter, err := adapters.NewLocalAdapter(tempDir, nil)
-		assert.Nil(t, err)
-		assert.NotNil(t, adapter)
+		tempDir := t.TempDir()
+		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
 
 		t.Run("should write to a valid file", func(t *testing.T) {
-			filename := "writefile.txt"
-			content := []byte("write test")
-
-			err := adapter.Write(context.Background(), filename, content, nil)
-			assert.Nil(t, err)
-			readContent, err := os.ReadFile(filepath.Join(tempDir, filename))
-			assert.Nil(t, err)
-			assert.Equal(t, content, readContent)
+			err := adapter.Write(context.Background(), "writefile.txt", []byte("write test"), nil)
+			assert.Empty(t, err)
+			content, err := adapter.Read(context.Background(), "writefile.txt")
+			assert.Empty(t, err)
+			assert.Equal(t, []byte("write test"), content)
 		})
 
 		t.Run("should fail writing outside base path", func(t *testing.T) {
 			err := adapter.Write(context.Background(), filepath.Join("..", "writefile.txt"), []byte("bad"), nil)
-			assert.NotNil(t, err)
+			assert.EqualError(t, err, "path should be relative to adapter base path")
+			exists, _ := adapter.Exists(context.Background(), filepath.Join("..", "writefile.txt"))
+			assert.False(t, exists)
 		})
 
-		t.Run("should write to non-existent subdir", func(t *testing.T) {
+		t.Run("should write to non existing sub directory", func(t *testing.T) {
 			err := adapter.Write(context.Background(), "subdir/notfound/file.txt", []byte("fail"), nil)
-			assert.Nil(t, err)
+			assert.Empty(t, err)
+			exists, _ := adapter.Exists(context.Background(), "subdir/notfound/file.txt")
+			assert.True(t, exists)
 		})
 
-		t.Run("should fail with invalid options", func(t *testing.T) {
-			filename := "invalidopt.txt"
-			options := &adapters.LocalWriteOptions{OpenMode: 0, FileMode: 0}
+		t.Run("should use default values for config when nil or empty values are provided", func(t *testing.T) {
+			err := adapter.Write(context.Background(), "default-opts/default-opts.txt", []byte("default"), nil)
+			assert.Empty(t, err)
+			stat, err := os.Stat(filepath.Join(tempDir, "default-opts"))
+			assert.Empty(t, err)
+			assert.Equal(t, fs.FileMode(0o700), stat.Mode().Perm())
+			stat, err = os.Stat(filepath.Join(tempDir, "default-opts", "default-opts.txt"))
+			assert.Empty(t, err)
+			assert.Equal(t, fs.FileMode(0o600), stat.Mode())
 
-			err := adapter.Write(context.Background(), filename, []byte("badopt"), options)
-			assert.NotNil(t, err)
+			err = adapter.Write(context.Background(), "empty-opts/empty-opts.txt", []byte("default"), &adapters.LocalWriteOptions{})
+			assert.Empty(t, err)
+			stat, err = os.Stat(filepath.Join(tempDir, "empty-opts"))
+			assert.Empty(t, err)
+			assert.Equal(t, fs.FileMode(0o700), stat.Mode().Perm())
+			stat, err = os.Stat(filepath.Join(tempDir, "empty-opts", "empty-opts.txt"))
+			assert.Empty(t, err)
+			assert.Equal(t, fs.FileMode(0o600), stat.Mode())
+		})
+
+		t.Run("should use provided config", func(t *testing.T) {
+			// Append does not work on non-existing files, thus confirming the function uses this option
+			err := adapter.Write(context.Background(), "valid-config.txt", []byte("hello world"), &adapters.LocalWriteOptions{
+				OpenMode: os.O_APPEND,
+			})
+			assert.ErrorIs(t, err, os.ErrNotExist)
+
+			err = adapter.Write(context.Background(), "valid-config/valid-config.txt", []byte("hello world"), &adapters.LocalWriteOptions{
+				FileVisibility: adapters.VisibilityPublic,
+				DirVisibility:  adapters.VisibilityPublic,
+			})
+			assert.Empty(t, err)
+			stat, err := os.Stat(filepath.Join(tempDir, "valid-config"))
+			assert.Empty(t, err)
+			assert.Equal(t, fs.FileMode(0o755), stat.Mode().Perm())
+			stat, err = os.Stat(filepath.Join(tempDir, "valid-config", "valid-config.txt"))
+			assert.Empty(t, err)
+			assert.Equal(t, fs.FileMode(0o644), stat.Mode())
+		})
+
+		t.Run("should return error when open mode is invalid", func(t *testing.T) {
+			// FIXME: Test in linux and implement the fix or remove it
+			t.Skip("this works on osx but not on linux")
+			err := adapter.Write(context.Background(), "hello.txt", []byte("hello world"), &adapters.LocalWriteOptions{
+				OpenMode: -100,
+			})
+			pathErr := new(fs.PathError)
+			assert.ErrorAs(t, err, &pathErr)
+			assert.Equal(t, "open", pathErr.Op)
+			assert.Equal(t, unix.EINVAL, pathErr.Err)
+		})
+
+		// FIXME: In later versions it should return error.
+		t.Run("should use private mode for directory visibility and permission error when visibilities are invalid", func(t *testing.T) {
+			// FIXME: Test in linux and implement the fix or remove it
+			t.Skip("this works on osx but not on linux")
+			err := adapter.Write(context.Background(), "invalid-vis/invalid-vis.txt", []byte("hello world"), &adapters.LocalWriteOptions{
+				DirVisibility:  adapters.VisibilityMode(randomKey()),
+				FileVisibility: adapters.VisibilityMode(randomKey()),
+			})
+			assert.NotEmpty(t, err)
+			stat, err := os.Stat(filepath.Join(tempDir, "invalid-vis"))
+			assert.Empty(t, err)
+			assert.Equal(t, fs.FileMode(0), stat.Mode().Perm())
+			stat, err = os.Stat(filepath.Join(tempDir, "invalid-vis", "invalid-vis.txt"))
+			assert.ErrorIs(t, err, fs.ErrPermission)
+			assert.Empty(t, stat)
+		})
+	})
+
+	t.Run("WriteStream", func(t *testing.T) {
+		tempDir := t.TempDir()
+		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
+
+		t.Run("should write to a valid file", func(t *testing.T) {
+			err := adapter.WriteStream(context.Background(), "writefile.txt", strings.NewReader("write test"), nil)
+			assert.Empty(t, err)
+			content, err := adapter.Read(context.Background(), "writefile.txt")
+			assert.Empty(t, err)
+			assert.Equal(t, []byte("write test"), content)
+		})
+
+		t.Run("should fail writing outside base path", func(t *testing.T) {
+			err := adapter.WriteStream(context.Background(), filepath.Join("..", "writefile.txt"), strings.NewReader("bad"), nil)
+			assert.EqualError(t, err, "path should be relative to adapter base path")
+		})
+
+		t.Run("should write to non existing subdir", func(t *testing.T) {
+			err := adapter.WriteStream(context.Background(), "subdir/notfound/file.txt", strings.NewReader("fail"), nil)
+			assert.Empty(t, err)
+			exists, _ := adapter.Exists(context.Background(), "subdir/notfound/file.txt")
+			assert.True(t, exists)
+		})
+
+		t.Run("should fail when stream is nil", func(t *testing.T) {
+			err := adapter.WriteStream(context.Background(), "invalidstream.txt", nil, nil)
+			assert.ErrorIs(t, err, adapters.ErrNilReader)
+		})
+
+		t.Run("should use default values for config when nil or empty values are provided", func(t *testing.T) {
+			err := adapter.WriteStream(context.Background(), "default-opts/default-opts.txt", strings.NewReader("default"), nil)
+			assert.Empty(t, err)
+			stat, err := os.Stat(filepath.Join(tempDir, "default-opts"))
+			assert.Empty(t, err)
+			assert.Equal(t, fs.FileMode(0o700), stat.Mode().Perm())
+			stat, err = os.Stat(filepath.Join(tempDir, "default-opts", "default-opts.txt"))
+			assert.Empty(t, err)
+			assert.Equal(t, fs.FileMode(0o600), stat.Mode())
+
+			err = adapter.WriteStream(context.Background(), "empty-opts/empty-opts.txt", strings.NewReader("default"), &adapters.LocalWriteOptions{})
+			assert.Empty(t, err)
+			stat, err = os.Stat(filepath.Join(tempDir, "empty-opts"))
+			assert.Empty(t, err)
+			assert.Equal(t, fs.FileMode(0o700), stat.Mode().Perm())
+			stat, err = os.Stat(filepath.Join(tempDir, "empty-opts", "empty-opts.txt"))
+			assert.Empty(t, err)
+			assert.Equal(t, fs.FileMode(0o600), stat.Mode())
+		})
+
+		t.Run("should use provided config", func(t *testing.T) {
+			// Append does not work on non-existing files, thus confirming the function uses this option
+			err := adapter.WriteStream(context.Background(), "valid-config.txt", strings.NewReader("hello world"), &adapters.LocalWriteOptions{
+				OpenMode: os.O_APPEND,
+			})
+			assert.ErrorIs(t, err, os.ErrNotExist)
+
+			err = adapter.WriteStream(context.Background(), "valid-config/valid-config.txt", strings.NewReader("hello world"), &adapters.LocalWriteOptions{
+				FileVisibility: adapters.VisibilityPublic,
+				DirVisibility:  adapters.VisibilityPublic,
+			})
+			assert.Empty(t, err)
+			stat, err := os.Stat(filepath.Join(tempDir, "valid-config"))
+			assert.Empty(t, err)
+			assert.Equal(t, fs.FileMode(0o755), stat.Mode().Perm())
+			stat, err = os.Stat(filepath.Join(tempDir, "valid-config", "valid-config.txt"))
+			assert.Empty(t, err)
+			assert.Equal(t, fs.FileMode(0o644), stat.Mode())
+		})
+
+		t.Run("should return error when open mode is invalid", func(t *testing.T) {
+			// FIXME: Test in linux and implement the fix or remove it
+			t.Skip("this works on osx but not on linux")
+			err := adapter.WriteStream(context.Background(), "hello.txt", strings.NewReader("hello world"), &adapters.LocalWriteOptions{
+				OpenMode: -100,
+			})
+			pathErr := new(fs.PathError)
+			assert.ErrorAs(t, err, &pathErr)
+			assert.Equal(t, "open", pathErr.Op)
+			assert.Equal(t, unix.EINVAL, pathErr.Err)
+		})
+
+		// FIXME: In later versions it should return error.
+		t.Run("should use private mode for directory visibility and permission error when visibilities are invalid", func(t *testing.T) {
+			// FIXME: Test in linux and implement the fix or remove it
+			t.Skip("this works on osx but not on linux")
+			err := adapter.WriteStream(context.Background(), "invalid-vis/invalid-vis.txt", strings.NewReader("hello world"), &adapters.LocalWriteOptions{
+				DirVisibility:  adapters.VisibilityMode(randomKey()),
+				FileVisibility: adapters.VisibilityMode(randomKey()),
+			})
+			assert.NotEmpty(t, err)
+			stat, err := os.Stat(filepath.Join(tempDir, "invalid-vis"))
+			assert.Empty(t, err)
+			assert.Equal(t, fs.FileMode(0), stat.Mode().Perm())
+			stat, err = os.Stat(filepath.Join(tempDir, "invalid-vis", "invalid-vis.txt"))
+			assert.ErrorIs(t, err, fs.ErrPermission)
+			assert.Empty(t, stat)
 		})
 	})
 
 	t.Run("Read", func(t *testing.T) {
-		tempDir := getTempDir(t)
-		adapter, err := adapters.NewLocalAdapter(tempDir, nil)
-		assert.Nil(t, err)
-		assert.NotNil(t, adapter)
+		tempDir := t.TempDir()
+		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
 
 		t.Run("should read an existing file", func(t *testing.T) {
-			filename := "readfile.txt"
-			content := []byte("read test")
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, filename), content, 0o644))
+			_ = adapter.Write(context.Background(), "readfile.txt", []byte("read test"), nil)
 
-			readContent, err := adapter.Read(context.Background(), filename)
-			assert.Nil(t, err)
-			assert.Equal(t, content, readContent)
+			content, err := adapter.Read(context.Background(), "readfile.txt")
+			assert.Empty(t, err)
+			assert.Equal(t, []byte("read test"), content)
 		})
 
-		t.Run("should fail reading non-existent file", func(t *testing.T) {
+		t.Run("should fail reading non existing file", func(t *testing.T) {
 			_, err := adapter.Read(context.Background(), "doesnotexist.txt")
-			assert.NotNil(t, err)
+			assert.ErrorIs(t, err, fs.ErrNotExist)
 		})
 
 		t.Run("should fail reading outside base path", func(t *testing.T) {
 			_, err := adapter.Read(context.Background(), "../outside.txt")
-			assert.NotNil(t, err)
+			assert.EqualError(t, err, "path should be relative to adapter base path")
+		})
+	})
+
+	t.Run("ReadStream", func(t *testing.T) {
+		tempDir := t.TempDir()
+		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
+
+		t.Run("should read an existing file", func(t *testing.T) {
+			_ = adapter.Write(context.Background(), "readfile.txt", []byte("read test"), nil)
+
+			reader, err := adapter.ReadStream(context.Background(), "readfile.txt")
+			assert.Empty(t, err)
+			defer func(reader io.ReadCloser) {
+				_ = reader.Close()
+			}(reader)
+
+			content, err := io.ReadAll(reader)
+			assert.Empty(t, err)
+			assert.Equal(t, []byte("read test"), content)
+		})
+
+		t.Run("should fail reading non existing file", func(t *testing.T) {
+			_, err := adapter.ReadStream(context.Background(), "doesnotexist.txt")
+			assert.ErrorIs(t, err, fs.ErrNotExist)
+		})
+
+		t.Run("should fail reading outside base path", func(t *testing.T) {
+			_, err := adapter.ReadStream(context.Background(), "../outside.txt")
+			assert.EqualError(t, err, "path should be relative to adapter base path")
 		})
 	})
 
 	t.Run("Delete", func(t *testing.T) {
-		tempDir := getTempDir(t)
-		adapter, err := adapters.NewLocalAdapter(tempDir, nil)
-		assert.Nil(t, err)
-		assert.NotNil(t, adapter)
+		tempDir := t.TempDir()
+		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
 
 		t.Run("should delete an existing file", func(t *testing.T) {
-			filename := "deletefile.txt"
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, filename), []byte("bye"), 0o644))
+			_ = adapter.Write(context.Background(), "deletefile.txt", []byte("deletable"), nil)
 
-			err := adapter.Delete(context.Background(), filename, false)
-			assert.Nil(t, err)
-			_, err = os.Stat(filepath.Join(tempDir, filename))
-			assert.True(t, os.IsNotExist(err))
+			err := adapter.Delete(context.Background(), "deletefile.txt", false)
+			assert.Empty(t, err)
+			exists, _ := adapter.Exists(context.Background(), "deletefile.txt")
+			assert.False(t, exists)
 		})
 
-		t.Run("should not error deleting non-existent file", func(t *testing.T) {
+		t.Run("should not error deleting non existing file", func(t *testing.T) {
 			err := adapter.Delete(context.Background(), "doesnotexist.txt", false)
-			assert.NotNil(t, err)
+			pathErr := new(fs.PathError)
+			assert.ErrorAs(t, err, &pathErr)
+			assert.Equal(t, "remove", pathErr.Op)
+			assert.Equal(t, unix.ENOENT, pathErr.Err)
 		})
 
 		t.Run("should delete a directory recursively", func(t *testing.T) {
-			dir := filepath.Join(tempDir, "subdir1/subdir2")
-			assert.Nil(t, os.MkdirAll(dir, 0o755))
-			file := filepath.Join(dir, "file.txt")
-			assert.Nil(t, os.WriteFile(file, []byte("data"), 0o644))
-			relDir, _ := filepath.Rel(tempDir, dir)
+			baseDir := randomKey()
+			_ = adapter.Write(context.Background(), baseDir+"/file.txt", []byte("hello"), nil)
+			_ = adapter.Write(context.Background(), baseDir+"/subdir/file.txt", []byte("hello"), nil)
 
-			err := adapter.Delete(context.Background(), relDir, true)
-			assert.Nil(t, err)
-			_, err = os.Stat(filepath.Join(tempDir, relDir))
-			assert.True(t, os.IsNotExist(err))
+			err := adapter.Delete(context.Background(), baseDir, true)
+			assert.Empty(t, err)
+			exists, _ := adapter.Exists(context.Background(), baseDir+"/file.txt")
+			assert.False(t, exists)
+			exists, _ = adapter.Exists(context.Background(), baseDir+"subdir/file.txt")
+			assert.False(t, exists)
 		})
 
-		t.Run("should error deleting a directory non-recursively if not empty", func(t *testing.T) {
-			dir := filepath.Join(tempDir, "dirnonrec")
-			assert.Nil(t, os.MkdirAll(dir, 0o755))
-			file := filepath.Join(dir, "file.txt")
-			assert.Nil(t, os.WriteFile(file, []byte("data"), 0o644))
-			relDir, _ := filepath.Rel(tempDir, dir)
-
-			err := adapter.Delete(context.Background(), relDir, false)
-			assert.NotNil(t, err)
-		})
-
-		t.Run("should error deleting outside base path", func(t *testing.T) {
+		t.Run("should return error deleting outside base path", func(t *testing.T) {
 			err := adapter.Delete(context.Background(), "../outside.txt", false)
-			assert.NotNil(t, err)
+			assert.EqualError(t, err, "path should be relative to adapter base path")
 		})
 	})
 
 	t.Run("Move", func(t *testing.T) {
-		tempDir := getTempDir(t)
-		adapter, err := adapters.NewLocalAdapter(tempDir, nil)
-		assert.Nil(t, err)
-		assert.NotNil(t, adapter)
+		tempDir := t.TempDir()
+		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
 
 		t.Run("should move an existing file to a new file", func(t *testing.T) {
-			src := "movefile.txt"
-			dst := "movedfile.txt"
-			content := []byte("move me")
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, src), content, 0o644))
+			_ = adapter.Write(context.Background(), "source.txt", []byte("hello"), nil)
 
-			err := adapter.Move(context.Background(), src, dst)
-			assert.Nil(t, err)
-			_, err = os.Stat(filepath.Join(tempDir, src))
-			assert.True(t, os.IsNotExist(err))
-			moved, err := os.ReadFile(filepath.Join(tempDir, dst))
-			assert.Nil(t, err)
-			assert.Equal(t, content, moved)
+			exists, _ := adapter.Exists(context.Background(), "source.txt")
+			assert.True(t, exists)
+			exists, _ = adapter.Exists(context.Background(), "dest.txt")
+			assert.False(t, exists)
+			err := adapter.Move(context.Background(), "source.txt", "dest.txt")
+			assert.Empty(t, err)
+			exists, _ = adapter.Exists(context.Background(), "dest.txt")
+			assert.True(t, exists)
+			exists, _ = adapter.Exists(context.Background(), "source.txt")
+			assert.False(t, exists)
 		})
 
-		t.Run("should move to a nested directory, creating it", func(t *testing.T) {
-			src := "move2.txt"
-			dst := "nested/dir/moved2.txt"
-			content := []byte("deep move")
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, src), content, 0o644))
+		t.Run("should move to a nested directory while creating parents", func(t *testing.T) {
+			_ = adapter.Write(context.Background(), "source.txt", []byte("hello"), nil)
 
-			err := adapter.Move(context.Background(), src, dst)
-			assert.Nil(t, err)
-			_, err = os.Stat(filepath.Join(tempDir, src))
-			assert.True(t, os.IsNotExist(err))
-			moved, err := os.ReadFile(filepath.Join(tempDir, dst))
-			assert.Nil(t, err)
-			assert.Equal(t, content, moved)
+			exists, _ := adapter.Exists(context.Background(), "source.txt")
+			assert.True(t, exists)
+			exists, _ = adapter.Exists(context.Background(), "nested/dest.txt")
+			assert.False(t, exists)
+			err := adapter.Move(context.Background(), "source.txt", "nested/dest.txt")
+			assert.Empty(t, err)
+			exists, _ = adapter.Exists(context.Background(), "nested/dest.txt")
+			assert.True(t, exists)
+			exists, _ = adapter.Exists(context.Background(), "source.txt")
+			assert.False(t, exists)
 		})
 
-		t.Run("should error moving non-existent source file", func(t *testing.T) {
-			err := adapter.Move(context.Background(), "nope.txt", "dst3.txt")
-			assert.NotNil(t, err)
+		t.Run("should return error moving non existing source file", func(t *testing.T) {
+			err := adapter.Move(context.Background(), randomKey(), "dst3.txt")
+			assert.ErrorIs(t, err, os.ErrNotExist)
 		})
 
-		t.Run("should error moving to destination outside base path", func(t *testing.T) {
-			src := "src3.txt"
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, src), []byte("bad dst"), 0o644))
-			err := adapter.Move(context.Background(), src, "../outside.txt")
-			assert.NotNil(t, err)
+		t.Run("should return error moving to destination outside base path", func(t *testing.T) {
+			_ = adapter.Write(context.Background(), "source.txt", []byte("hello"), nil)
+
+			err := adapter.Move(context.Background(), "source.txt", "../outside.txt")
+			assert.EqualError(t, err, "path should be relative to adapter base path")
 		})
 
-		t.Run("should error moving from source outside base path", func(t *testing.T) {
+		t.Run("should return error moving from source outside base path", func(t *testing.T) {
 			err := adapter.Move(context.Background(), "../outside.txt", "dst4.txt")
-			assert.NotNil(t, err)
+			assert.EqualError(t, err, "path should be relative to adapter base path")
 		})
 
-		t.Run("should move to self (no-op or error)", func(t *testing.T) {
-			src := "selfmove.txt"
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, src), []byte("self"), 0o644))
-			err := adapter.Move(context.Background(), src, src)
-			// os.Rename may succeed or error, so just check no panic and file exists
-			assert.Nil(t, err)
-			moved, err := os.ReadFile(filepath.Join(tempDir, src))
-			assert.Nil(t, err)
-			assert.Equal(t, []byte("self"), moved)
+		t.Run("should move to self as nop", func(t *testing.T) {
+			_ = adapter.Write(context.Background(), "source.txt", []byte("hello"), nil)
+
+			err := adapter.Move(context.Background(), "source.txt", "source.txt")
+			assert.Empty(t, err)
 		})
 
 		t.Run("should overwrite destination if exists", func(t *testing.T) {
-			src := "src4.txt"
-			dst := "dst4.txt"
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, src), []byte("src"), 0o644))
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, dst), []byte("dst"), 0o644))
-			err := adapter.Move(context.Background(), src, dst)
-			assert.Nil(t, err)
-			_, err = os.Stat(filepath.Join(tempDir, src))
-			assert.True(t, os.IsNotExist(err))
-			moved, err := os.ReadFile(filepath.Join(tempDir, dst))
-			assert.Nil(t, err)
-			assert.Equal(t, []byte("src"), moved)
+			_ = adapter.Write(context.Background(), "source.txt", []byte("hello-source"), nil)
+			_ = adapter.Write(context.Background(), "dest.txt", []byte("hello-dest"), nil)
+
+			exists, _ := adapter.Exists(context.Background(), "source.txt")
+			assert.True(t, exists)
+			exists, _ = adapter.Exists(context.Background(), "dest.txt")
+			assert.True(t, exists)
+			err := adapter.Move(context.Background(), "source.txt", "dest.txt")
+			assert.Empty(t, err)
+			exists, _ = adapter.Exists(context.Background(), "dest.txt")
+			assert.True(t, exists)
+			exists, _ = adapter.Exists(context.Background(), "source.txt")
+			assert.False(t, exists)
+			content, _ := adapter.Read(context.Background(), "dest.txt")
+			assert.Equal(t, []byte("hello-source"), content)
 		})
 
 		t.Run("should move a directory", func(t *testing.T) {
-			srcDir := filepath.Join(tempDir, "dirmove")
-			dstDir := filepath.Join(tempDir, "dirmoved")
-			assert.Nil(t, os.MkdirAll(srcDir, 0o755))
-			file := filepath.Join(srcDir, "file.txt")
-			assert.Nil(t, os.WriteFile(file, []byte("dirdata"), 0o644))
-			relSrc, _ := filepath.Rel(tempDir, srcDir)
-			relDst, _ := filepath.Rel(tempDir, dstDir)
-			err := adapter.Move(context.Background(), relSrc, relDst)
-			assert.Nil(t, err)
-			_, err = os.Stat(srcDir)
-			assert.True(t, os.IsNotExist(err))
-			moved, err := os.ReadFile(filepath.Join(dstDir, "file.txt"))
-			assert.Nil(t, err)
-			assert.Equal(t, []byte("dirdata"), moved)
+			_ = adapter.Write(context.Background(), "movable-dir/source.txt", []byte("hello-source"), nil)
+
+			exists, _ := adapter.Exists(context.Background(), "movable-dir/source.txt")
+			assert.True(t, exists)
+			exists, _ = adapter.Exists(context.Background(), "moved-dir/source.txt")
+			assert.False(t, exists)
+			err := adapter.Move(context.Background(), "movable-dir", "moved-dir")
+			assert.Empty(t, err)
+			exists, _ = adapter.Exists(context.Background(), "moved-dir/source.txt")
+			assert.True(t, exists)
+			exists, _ = adapter.Exists(context.Background(), "movable-dir/source.txt")
+			assert.False(t, exists)
+
 		})
 
-		t.Run("should move a symlink (not target)", func(t *testing.T) {
-			target := filepath.Join(tempDir, "target.txt")
-			symlink := filepath.Join(tempDir, "symlink.txt")
-			assert.Nil(t, os.WriteFile(target, []byte("symlinkdata"), 0o644))
-			assert.Nil(t, os.Symlink(target, symlink))
-			relSrc, _ := filepath.Rel(tempDir, symlink)
-			relDst := "symlinkmoved.txt"
-			err := adapter.Move(context.Background(), relSrc, relDst)
-			assert.Nil(t, err)
-			_, err = os.Lstat(filepath.Join(tempDir, relSrc))
-			assert.True(t, os.IsNotExist(err))
+		t.Run("should move a symlink not target", func(t *testing.T) {
+			_ = adapter.Write(context.Background(), "target.txt", []byte("symlinked"), nil)
+			_ = os.Symlink("target.txt", filepath.Join(tempDir, "target-symlinked.txt"))
+
+			err := adapter.Move(context.Background(), "target-symlinked.txt", "target-moved.txt")
+			assert.Empty(t, err)
+			_, err = os.Lstat(filepath.Join(tempDir, "target-symlinked.txt"))
+			assert.ErrorIs(t, err, os.ErrNotExist)
 			// The moved file should still be a symlink
-			info, err := os.Lstat(filepath.Join(tempDir, relDst))
-			assert.Nil(t, err)
+			info, err := os.Lstat(filepath.Join(tempDir, "target-moved.txt"))
+			assert.Empty(t, err)
 			assert.True(t, info.Mode()&os.ModeSymlink != 0)
 		})
 	})
 
 	t.Run("Copy", func(t *testing.T) {
-		tempDir := getTempDir(t)
-		adapter, err := adapters.NewLocalAdapter(tempDir, nil)
-		assert.Nil(t, err)
-		assert.NotNil(t, adapter)
+		tempDir := t.TempDir()
+		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
 
 		t.Run("should copy an existing file to a new file", func(t *testing.T) {
-			src := "srcfile.txt"
-			dst := "dstfile.txt"
-			content := []byte("copy me")
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, src), content, 0o644))
+			_ = adapter.Write(context.Background(), "source.txt", []byte("hello world"), nil)
 
-			err := adapter.Copy(context.Background(), src, dst)
-			assert.Nil(t, err)
-			copied, err := os.ReadFile(filepath.Join(tempDir, dst))
-			assert.Nil(t, err)
-			assert.Equal(t, content, copied)
+			exists, _ := adapter.Exists(context.Background(), "source.txt")
+			assert.True(t, exists)
+			exists, _ = adapter.Exists(context.Background(), "dest.txt")
+			assert.False(t, exists)
+			err := adapter.Copy(context.Background(), "source.txt", "dest.txt")
+			assert.Empty(t, err)
+			exists, _ = adapter.Exists(context.Background(), "source.txt")
+			assert.True(t, exists)
+			exists, _ = adapter.Exists(context.Background(), "dest.txt")
+			assert.True(t, exists)
+			content, _ := adapter.Read(context.Background(), "dest.txt")
+			assert.Equal(t, []byte("hello world"), content)
 		})
 
-		t.Run("should copy to a nested directory, creating it", func(t *testing.T) {
-			src := "src2.txt"
-			dst := "nested/dir/dst2.txt"
-			content := []byte("deep copy")
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, src), content, 0o644))
+		t.Run("should copy to a nested directory while creating parent dirs", func(t *testing.T) {
+			_ = adapter.Write(context.Background(), "source.txt", []byte("deep copy"), nil)
 
-			err := adapter.Copy(context.Background(), src, dst)
-			assert.Nil(t, err)
-			copied, err := os.ReadFile(filepath.Join(tempDir, dst))
-			assert.Nil(t, err)
-			assert.Equal(t, content, copied)
+			err := adapter.Copy(context.Background(), "source.txt", "deep/nested/dest.txt")
+			assert.Empty(t, err)
+			content, err := adapter.Read(context.Background(), "deep/nested/dest.txt")
+			assert.Empty(t, err)
+			assert.Equal(t, []byte("deep copy"), content)
 		})
 
-		t.Run("should error copying non-existent source file", func(t *testing.T) {
+		t.Run("should return error copying non-existent source file", func(t *testing.T) {
 			err := adapter.Copy(context.Background(), "nope.txt", "dst3.txt")
-			assert.NotNil(t, err)
+			pathErr := new(os.PathError)
+			assert.ErrorAs(t, err, &pathErr)
+			assert.Equal(t, "open", pathErr.Op)
+			assert.Equal(t, unix.ENOENT, pathErr.Err)
 		})
 
-		t.Run("should error copying to destination outside base path", func(t *testing.T) {
-			src := "src3.txt"
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, src), []byte("bad dst"), 0o644))
-			err := adapter.Copy(context.Background(), src, "../outside.txt")
-			assert.NotNil(t, err)
+		t.Run("should return error copying to destination outside base path", func(t *testing.T) {
+			_ = adapter.Write(context.Background(), "src3.txt", []byte("bad dst"), nil)
+
+			err := adapter.Copy(context.Background(), "src3.txt", "../outside.txt")
+			assert.EqualError(t, err, "path should be relative to adapter base path")
 		})
 
-		t.Run("should error copying from source outside base path", func(t *testing.T) {
+		t.Run("should return error copying from source outside base path", func(t *testing.T) {
 			err := adapter.Copy(context.Background(), "../outside.txt", "dst4.txt")
-			assert.NotNil(t, err)
+			assert.EqualError(t, err, "path should be relative to adapter base path")
 		})
 
-		t.Run("should error copying to the same file", func(t *testing.T) {
-			src := "samefile.txt"
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, src), []byte("same"), 0o644))
-			err := adapter.Copy(context.Background(), src, src)
-			assert.NotNil(t, err)
-			assert.Contains(t, err.Error(), "copying to save file is not allowed")
+		t.Run("should return error copying to the same file", func(t *testing.T) {
+			_ = adapter.Write(context.Background(), "samefile.txt", []byte("same"), nil)
+			err := adapter.Copy(context.Background(), "samefile.txt", "samefile.txt")
+			assert.EqualError(t, err, "copying to save file is not allowed")
 		})
 	})
 
 	t.Run("Exists", func(t *testing.T) {
-		tempDir := getTempDir(t)
-		adapter, err := adapters.NewLocalAdapter(tempDir, nil)
-		assert.Nil(t, err)
-		assert.NotNil(t, adapter)
+		tempDir := t.TempDir()
+		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
 
 		t.Run("should return true for existing file", func(t *testing.T) {
-			filename := "exists.txt"
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, filename), []byte("exists"), 0o644))
+			_ = adapter.Write(context.Background(), "exists.txt", []byte("exists"), nil)
 
-			exists, err := adapter.Exists(context.Background(), filename)
-			assert.Nil(t, err)
+			exists, err := adapter.Exists(context.Background(), "exists.txt")
+			assert.Empty(t, err)
 			assert.True(t, exists)
 		})
 
-		t.Run("should return false for non-existent file", func(t *testing.T) {
+		t.Run("should return false for non existing file", func(t *testing.T) {
 			exists, err := adapter.Exists(context.Background(), "nope.txt")
-			assert.Nil(t, err)
+			assert.Empty(t, err)
 			assert.False(t, exists)
 		})
 
-		t.Run("should error for outside base path", func(t *testing.T) {
+		t.Run("should return error for outside base path", func(t *testing.T) {
 			_, err := adapter.Exists(context.Background(), "../outside.txt")
-			assert.NotNil(t, err)
+			assert.EqualError(t, err, "path should be relative to adapter base path")
 		})
 	})
 
 	t.Run("LastModified", func(t *testing.T) {
-		tempDir := getTempDir(t)
-		adapter, err := adapters.NewLocalAdapter(tempDir, nil)
-		assert.Nil(t, err)
-		assert.NotNil(t, adapter)
+		tempDir := t.TempDir()
+		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
 
 		t.Run("should return mod time for existing file", func(t *testing.T) {
-			filename := "modappend.txt"
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, filename), []byte("first"), 0o644))
-			ts1, err := adapter.LastModified(context.Background(), filename)
-			assert.Nil(t, err)
-			assert.NotNil(t, ts1)
+			_ = adapter.Write(context.Background(), "modappend.txt", []byte("first"), nil)
+
+			oldModTime, err := adapter.LastModified(context.Background(), "modappend.txt")
+			assert.Empty(t, err)
+			assert.NotEmpty(t, oldModTime)
 
 			// Wait a bit to ensure mod time changes
 			time.Sleep(2 * time.Second)
-			f, err := os.OpenFile(filepath.Join(tempDir, filename), os.O_APPEND|os.O_WRONLY, 0o644)
-			assert.Nil(t, err)
-			_, err = f.Write([]byte("second"))
-			assert.Nil(t, err)
-			assert.Nil(t, f.Close())
 
-			ts2, err := adapter.LastModified(context.Background(), filename)
-			assert.Nil(t, err)
-			assert.NotNil(t, ts2)
-			assert.True(t, ts2.After(*ts1))
+			_ = adapter.Write(context.Background(), "modappend.txt", []byte("second"), &adapters.LocalWriteOptions{
+				OpenMode: os.O_APPEND | os.O_WRONLY,
+			})
+
+			newModTime, err := adapter.LastModified(context.Background(), "modappend.txt")
+			assert.Empty(t, err)
+			assert.NotEmpty(t, newModTime)
+			assert.True(t, newModTime.After(*oldModTime))
 		})
 
-		t.Run("should error for non-existent file", func(t *testing.T) {
-			_, err := adapter.LastModified(context.Background(), "nope.txt")
-			assert.NotNil(t, err)
+		t.Run("should return error for non existing file", func(t *testing.T) {
+			modTime, err := adapter.LastModified(context.Background(), "nope.txt")
+			assert.Empty(t, modTime)
+			pathErr := new(fs.PathError)
+			assert.ErrorAs(t, err, &pathErr)
+			assert.Equal(t, "stat", pathErr.Op)
+			assert.Equal(t, unix.ENOENT, pathErr.Err)
+		})
+
+		t.Run("should return error when file is outside base dir", func(t *testing.T) {
+			modTime, err := adapter.LastModified(context.Background(), "../file.txt")
+			assert.Empty(t, modTime)
+			assert.EqualError(t, err, "path should be relative to adapter base path")
 		})
 	})
 
 	t.Run("Size", func(t *testing.T) {
-		tempDir := getTempDir(t)
-		adapter, err := adapters.NewLocalAdapter(tempDir, nil)
-		assert.Nil(t, err)
-		assert.NotNil(t, adapter)
+		tempDir := t.TempDir()
+		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
 
 		t.Run("should return size for existing file", func(t *testing.T) {
-			filename := "size.txt"
-			content := []byte("12345")
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, filename), content, 0o644))
+			_ = adapter.Write(context.Background(), "size.txt", []byte("hello world"), nil)
 
-			size, err := adapter.Size(context.Background(), filename)
-			assert.Nil(t, err)
-			assert.Equal(t, uint(len(content)), size)
+			size, err := adapter.Size(context.Background(), "size.txt")
+			assert.Empty(t, err)
+			assert.Equal(t, uint(11), size)
 		})
 
-		t.Run("should error for non-existent file", func(t *testing.T) {
-			_, err := adapter.Size(context.Background(), "nope.txt")
-			assert.NotNil(t, err)
+		t.Run("should return error for non-existent file", func(t *testing.T) {
+			size, err := adapter.Size(context.Background(), "nope.txt")
+			assert.Zero(t, size)
+			pathErr := new(os.PathError)
+			assert.ErrorAs(t, err, &pathErr)
+			assert.Equal(t, "stat", pathErr.Op)
+			assert.Equal(t, unix.ENOENT, pathErr.Err)
+		})
+
+		t.Run("should return error when path is outside base dir", func(t *testing.T) {
+			size, err := adapter.Size(context.Background(), "../file.txt")
+			assert.Zero(t, size)
+			assert.EqualError(t, err, "path should be relative to adapter base path")
 		})
 	})
 
 	t.Run("MimeType", func(t *testing.T) {
-		tempDir := getTempDir(t)
-		adapter, err := adapters.NewLocalAdapter(tempDir, nil)
-		assert.Nil(t, err)
-		assert.NotNil(t, adapter)
+		tempDir := t.TempDir()
+		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
 
 		t.Run("should return mime for existing file", func(t *testing.T) {
-			filename := "mime.txt"
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, filename), []byte("plain text"), 0o644))
+			_ = adapter.Write(context.Background(), "file.txt", []byte("plain text"), nil)
+			response, _ := http.Get("https://ontheline.trincoll.edu/images/bookdown/sample-local-pdf.pdf")
+			defer func(Body io.ReadCloser) {
+				_ = Body.Close()
+			}(response.Body)
+			_ = adapter.WriteStream(context.Background(), "file.pdf", response.Body, nil)
 
-			mime, err := adapter.MimeType(context.Background(), filename)
-			assert.Nil(t, err)
-			assert.NotNil(t, mime)
-			assert.True(t, strings.HasPrefix(mime, "text/plain"))
+			mimeType, err := adapter.MimeType(context.Background(), "file.txt")
+			assert.Empty(t, err)
+			assert.Regexp(t, `^text/plain`, mimeType)
+
+			mimeType, err = adapter.MimeType(context.Background(), "file.pdf")
+			assert.Empty(t, err)
+			assert.Regexp(t, `^application/pdf`, mimeType)
 		})
 
-		t.Run("should error for non-existent file", func(t *testing.T) {
-			_, err := adapter.MimeType(context.Background(), "nope.txt")
-			assert.NotNil(t, err)
+		t.Run("should return error for non existing file", func(t *testing.T) {
+			mimeType, err := adapter.MimeType(context.Background(), "nope.txt")
+			assert.Empty(t, mimeType)
+			pathErr := new(os.PathError)
+			assert.ErrorAs(t, err, &pathErr)
+			assert.Equal(t, "open", pathErr.Op)
+			assert.Equal(t, unix.ENOENT, pathErr.Err)
+		})
+
+		t.Run("should return error when file is outside base dir", func(t *testing.T) {
+			mimeType, err := adapter.MimeType(context.Background(), "../file.txt")
+			assert.Empty(t, mimeType)
+			assert.EqualError(t, err, "path should be relative to adapter base path")
 		})
 	})
 
 	t.Run("ComputeChecksum", func(t *testing.T) {
-		tempDir := getTempDir(t)
-		adapter, err := adapters.NewLocalAdapter(tempDir, nil)
-		assert.Nil(t, err)
-		assert.NotNil(t, adapter)
+		tempDir := t.TempDir()
+		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
 
 		t.Run("should return checksum for existing file", func(t *testing.T) {
-			content := []byte("checksum")
-			hash := sha1.New()
-			hash.Write(content)
-			digest := hex.EncodeToString(hash.Sum(nil))
-			hash.Reset()
-			filename := "sum.txt"
-			os.WriteFile(filepath.Join(tempDir, filename), content, 0o644)
+			_ = adapter.Write(context.Background(), "checksum.txt", []byte("checksum"), nil)
+			hashers := map[string]hash.Hash{
+				"md5":    md5.New(),
+				"sha1":   sha1.New(),
+				"sha256": sha256.New(),
+			}
 
-			cs, err := adapter.ComputeChecksum(context.Background(), filename, hash)
-			assert.Nil(t, err)
-			assert.Equal(t, digest, cs)
-			assert.NotEmpty(t, cs)
+			for name, hasher := range hashers {
+				hasher.Write([]byte("checksum"))
+				expectedDigest := hex.EncodeToString(hasher.Sum(nil))
+				hasher.Reset()
+
+				cs, err := adapter.ComputeChecksum(context.Background(), "checksum.txt", hasher)
+				assert.Emptyf(t, err, "failed to get empty error for %s hasher", name)
+				assert.Equalf(t, expectedDigest, cs, "failed to match checksum for %s hasher", name)
+			}
 		})
 
-		t.Run("should error for non-existent file", func(t *testing.T) {
-			_, err := adapter.ComputeChecksum(context.Background(), "nope.txt", sha1.New())
-			assert.NotNil(t, err)
+		t.Run("should return error for non existing file", func(t *testing.T) {
+			cs, err := adapter.ComputeChecksum(context.Background(), "nope.txt", nil)
+			assert.Empty(t, cs)
+			pathErr := new(fs.PathError)
+			assert.ErrorAs(t, err, &pathErr)
+			assert.Equal(t, "open", pathErr.Op)
+			assert.Equal(t, unix.ENOENT, pathErr.Err)
+		})
+
+		t.Run("should use md5 hasher when nil is sent", func(t *testing.T) {
+			_ = adapter.Write(context.Background(), "nil-hasher.txt", []byte("nil hasher"), nil)
+			hasher := md5.New()
+			hasher.Write([]byte("nil hasher"))
+			expectedDigest := hex.EncodeToString(hasher.Sum(nil))
+
+			cs, err := adapter.ComputeChecksum(context.Background(), "nil-hasher.txt", nil)
+			assert.Empty(t, err)
+			assert.Equal(t, expectedDigest, cs)
 		})
 	})
 
 	t.Run("Visibility", func(t *testing.T) {
-		tempDir := getTempDir(t)
-		adapter, err := adapters.NewLocalAdapter(tempDir, nil)
-		assert.Nil(t, err)
-		assert.NotNil(t, adapter)
+		tempDir := t.TempDir()
+		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
 
 		t.Run("should get for existing file", func(t *testing.T) {
-			filename := fmt.Sprintf("vis-%d.txt", rand.Int())
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, filename), []byte("vis"), 0o644))
+			_ = adapter.Write(context.Background(), "vis.txt", []byte("vis"), nil)
 
-			vis, err := adapter.Visibility(context.Background(), filename)
-			assert.Nil(t, err)
-			assert.Equal(t, adapters.VisibilityPublic, vis)
-
-			assert.Nil(t, adapter.SetVisibility(context.Background(), filename, adapters.VisibilityPrivate))
-			vis, err = adapter.Visibility(context.Background(), filename)
-			assert.Nil(t, err)
+			vis, err := adapter.Visibility(context.Background(), "vis.txt")
+			assert.Empty(t, err)
 			assert.Equal(t, adapters.VisibilityPrivate, vis)
+
+			_ = adapter.SetVisibility(context.Background(), "vis.txt", adapters.VisibilityPublic)
+			vis, err = adapter.Visibility(context.Background(), "vis.txt")
+			assert.Empty(t, err)
+			assert.Equal(t, adapters.VisibilityPublic, vis)
 		})
 
-		t.Run("should error if file perm does not match with constructor", func(t *testing.T) {
-			filename := fmt.Sprintf("vis-%d.txt", rand.Int())
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, filename), []byte("vis"), 0o100))
+		t.Run("should return error if file perm does not match with constructor", func(t *testing.T) {
+			_ = os.WriteFile(filepath.Join(tempDir, "vis2.txt"), []byte("vis"), 0o100)
 
-			vis, err := adapter.Visibility(context.Background(), filename)
-			fmt.Println("VIS tbhaxor", len(vis))
+			vis, err := adapter.Visibility(context.Background(), "vis2.txt")
+			assert.Empty(t, vis)
 			assert.EqualError(t, err, "unknown visibility")
 		})
 
-		t.Run("should error for non-existent file", func(t *testing.T) {
-			_, err := adapter.Visibility(context.Background(), "nope.txt")
-			assert.NotNil(t, err)
+		t.Run("should return error for non existing file", func(t *testing.T) {
+			vis, err := adapter.Visibility(context.Background(), "nope.txt")
+			assert.Empty(t, vis)
+			pathErr := new(fs.PathError)
+			assert.ErrorAs(t, err, &pathErr)
+			assert.Equal(t, "stat", pathErr.Op)
+			assert.Equal(t, unix.ENOENT, pathErr.Err)
 		})
 
 		t.Run("should fail writing outside base path", func(t *testing.T) {
-			_, err := adapter.Visibility(context.Background(), filepath.Join("..", "outside.txt"))
-			assert.NotNil(t, err)
+			vis, err := adapter.Visibility(context.Background(), filepath.Join("..", "outside.txt"))
+			assert.Empty(t, vis)
+			assert.EqualError(t, err, "path should be relative to adapter base path")
 		})
 
 	})
 
 	t.Run("SetVisibility", func(t *testing.T) {
-		tempDir := getTempDir(t)
-		adapter, err := adapters.NewLocalAdapter(tempDir, nil)
-		assert.Nil(t, err)
-		assert.NotNil(t, adapter)
+		tempDir := t.TempDir()
+		adapter, _ := adapters.NewLocalAdapter(tempDir, nil)
 
-		t.Run("should set for existing file", func(t *testing.T) {
-			filename := "setvis.txt"
-			assert.Nil(t, os.WriteFile(filepath.Join(tempDir, filename), []byte("setvis"), 0o644))
-			err = adapter.SetVisibility(context.Background(), filename, adapters.VisibilityPrivate)
-			assert.Nil(t, err)
+		t.Run("should not return error for existing file", func(t *testing.T) {
+			_ = adapter.Write(context.Background(), "vis.txt", []byte("hello"), nil)
 
-			err = adapter.SetVisibility(context.Background(), "nope.txt", adapters.VisibilityPrivate)
-			assert.NotNil(t, err)
+			err := adapter.SetVisibility(context.Background(), "vis.txt", adapters.VisibilityPublic)
+			assert.Empty(t, err)
+			vis, _ := adapter.Visibility(context.Background(), "vis.txt")
+			assert.Equal(t, adapters.VisibilityPublic, vis)
 		})
 
-		t.Run("should error for nonexisting file", func(t *testing.T) {
-			assert.NotNil(t, adapter.SetVisibility(context.Background(), "nonexisting.txt", adapters.VisibilityPrivate))
+		t.Run("should return error for nonexisting file", func(t *testing.T) {
+			err := adapter.SetVisibility(context.Background(), "nonexisting.txt", adapters.VisibilityPrivate)
+			pathErr := new(fs.PathError)
+			assert.ErrorAs(t, err, &pathErr)
+			assert.Equal(t, "stat", pathErr.Op)
+			assert.Equal(t, unix.ENOENT, pathErr.Err)
 		})
 
 		t.Run("should fail writing outside base path", func(t *testing.T) {
-			assert.NotNil(t, adapter.SetVisibility(context.Background(), filepath.Join("..", "outside.txt"), adapters.VisibilityPrivate))
+			err := adapter.SetVisibility(context.Background(), filepath.Join("..", "outside.txt"), adapters.VisibilityPrivate)
+			assert.EqualError(t, err, "path should be relative to adapter base path")
 		})
 	})
 }

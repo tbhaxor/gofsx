@@ -19,6 +19,7 @@ import (
 	"github.com/jlaffaye/ftp"
 )
 
+//goland:noinspection SpellCheckingInspection
 type ftpadapter struct {
 	uri *url.URL
 }
@@ -103,20 +104,40 @@ func (a *ftpadapter) ComputeChecksum(ctx context.Context, path string, hasher ha
 	if hasher == nil {
 		hasher = md5.New()
 	}
-	content, err := a.Read(ctx, path)
-	if err != nil {
-		return "", err
-	} else if _, err := hasher.Write(content); err != nil {
-		return "", err
-	}
 
-	return hex.EncodeToString(hasher.Sum(nil)), nil
+	hashChan, errChan := makeValueErrChans[string]()
+
+	go func() {
+		reader, err := a.ReadStream(ctx, path)
+		if err != nil {
+			errChan <- err
+			return
+		}
+		defer func(reader io.ReadCloser) {
+			_ = reader.Close()
+		}(reader)
+
+		if _, err := io.Copy(hasher, reader); err != nil {
+			errChan <- err
+		} else {
+			hashChan <- hex.EncodeToString(hasher.Sum(nil))
+		}
+	}()
+
+	return waitForValueOrErr(ctx, hashChan, errChan)
+
 }
 
 func (a *ftpadapter) Copy(ctx context.Context, sourcePath string, destPath string) error {
-	if content, err := a.Read(ctx, sourcePath); err != nil {
+	reader, err := a.ReadStream(ctx, sourcePath)
+	if err != nil {
 		return err
-	} else if err := a.Write(ctx, destPath, content, nil); err != nil {
+	}
+	defer func(reader io.ReadCloser) {
+		_ = reader.Close()
+	}(reader)
+
+	if err := a.WriteStream(ctx, destPath, reader, nil); err != nil {
 		return err
 	}
 	return nil
@@ -132,7 +153,9 @@ func (a *ftpadapter) Delete(ctx context.Context, path string, recurse bool) erro
 			errChan <- err
 			return
 		}
-		defer client.Quit()
+		defer func(client *ftp.ServerConn) {
+			_ = client.Quit()
+		}(client)
 
 		if recurse {
 			errChan <- client.RemoveDirRecur(path)
@@ -156,7 +179,9 @@ func (a *ftpadapter) Exists(ctx context.Context, path string) (bool, error) {
 			errChan <- err
 			return
 		}
-		defer client.Quit()
+		defer func(client *ftp.ServerConn) {
+			_ = client.Quit()
+		}(client)
 
 		_, err = client.GetEntry(path)
 		if err == nil {
@@ -175,18 +200,16 @@ func (a *ftpadapter) Exists(ctx context.Context, path string) (bool, error) {
 	return waitForValueOrErr(ctx, existsChan, errChan)
 }
 
-// GetClient implements Adapter.
 func (a *ftpadapter) GetClient() *ftp.ServerConn {
 	client, _ := getFtpClient(context.Background(), a.uri)
 	return client
 }
 
-// GetPublicUrl implements Adapter.
-func (a *ftpadapter) GetPublicUrl(ctx context.Context, path string, config any) (string, error) {
+func (a *ftpadapter) GetPublicUrl(_ context.Context, _ string, _ any) (string, error) {
 	return "", errors.ErrUnsupported
 }
 
-func (a *ftpadapter) GetTemporaryUrl(ctx context.Context, path string, config any) (string, error) {
+func (a *ftpadapter) GetTemporaryUrl(_ context.Context, _ string, _ any) (string, error) {
 	return "", errors.ErrUnsupported
 }
 
@@ -202,7 +225,9 @@ func (a *ftpadapter) LastModified(ctx context.Context, path string) (*time.Time,
 			errChan <- err
 			return
 		}
-		defer client.Quit()
+		defer func(client *ftp.ServerConn) {
+			_ = client.Quit()
+		}(client)
 
 		modTime, err := client.GetTime(path)
 		if err != nil {
@@ -226,7 +251,9 @@ func (a *ftpadapter) ListContents(ctx context.Context, path string, recurse bool
 			errChan <- err
 			return
 		}
-		defer client.Quit()
+		defer func(client *ftp.ServerConn) {
+			_ = client.Quit()
+		}(client)
 
 		entries, err := client.List(path)
 		if err != nil {
@@ -271,7 +298,6 @@ func (a *ftpadapter) MimeType(ctx context.Context, path string) (string, error) 
 	}
 }
 
-// Move implements Adapter.
 func (a *ftpadapter) Move(ctx context.Context, sourcePath string, destPath string) error {
 	errChan := makeErrChan()
 	go func() {
@@ -282,7 +308,9 @@ func (a *ftpadapter) Move(ctx context.Context, sourcePath string, destPath strin
 			errChan <- err
 			return
 		}
-		defer client.Quit()
+		defer func(client *ftp.ServerConn) {
+			_ = client.Quit()
+		}(client)
 
 		if err := ensureFtpDirectory(client, destPath); err != nil {
 			errChan <- err
@@ -294,12 +322,27 @@ func (a *ftpadapter) Move(ctx context.Context, sourcePath string, destPath strin
 	return waitForErr(ctx, errChan)
 }
 
-// Read implements Adapter.
 func (a *ftpadapter) Read(ctx context.Context, path string) ([]byte, error) {
-	contentChan, errChan := makeValueErrChans[[]byte]()
+	reader, err := a.ReadStream(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	defer func(reader io.ReadCloser) {
+		_ = reader.Close()
+	}(reader)
+
+	if content, err := io.ReadAll(reader); err != nil {
+		return nil, err
+	} else {
+		return content, err
+	}
+}
+
+func (a *ftpadapter) ReadStream(ctx context.Context, path string) (io.ReadCloser, error) {
+	readerChan, errChan := makeValueErrChans[io.ReadCloser]()
 
 	go func() {
-		defer close(contentChan)
+		defer close(readerChan)
 		defer close(errChan)
 
 		client, err := getFtpClient(ctx, a.uri)
@@ -307,27 +350,21 @@ func (a *ftpadapter) Read(ctx context.Context, path string) ([]byte, error) {
 			errChan <- err
 			return
 		}
-		defer client.Quit()
+		defer func(client *ftp.ServerConn) {
+			_ = client.Quit()
+		}(client)
 
-		reader, err := client.Retr(path)
-		if err != nil {
-			errChan <- err
-			return
-		}
-		defer reader.Close()
-
-		if content, err := io.ReadAll(reader); err != nil {
+		if reader, err := client.Retr(path); err != nil {
 			errChan <- err
 		} else {
-			contentChan <- content
+			readerChan <- reader
 		}
 	}()
 
-	return waitForValueOrErr(ctx, contentChan, errChan)
+	return waitForValueOrErr(ctx, readerChan, errChan)
 }
 
-// SetVisibility implements Adapter.
-func (a *ftpadapter) SetVisibility(ctx context.Context, path string, visibility VisibilityMode) error {
+func (a *ftpadapter) SetVisibility(_ context.Context, _ string, _ VisibilityMode) error {
 	return errors.ErrUnsupported
 }
 
@@ -343,7 +380,9 @@ func (a *ftpadapter) Size(ctx context.Context, path string) (uint, error) {
 			errChan <- err
 			return
 		}
-		defer client.Quit()
+		defer func(client *ftp.ServerConn) {
+			_ = client.Quit()
+		}(client)
 
 		size, err := client.FileSize(path)
 		if err != nil {
@@ -356,16 +395,22 @@ func (a *ftpadapter) Size(ctx context.Context, path string) (uint, error) {
 	return waitForValueOrErr(ctx, sizeChan, errChan)
 }
 
-func (a *ftpadapter) Visibility(ctx context.Context, path string) (VisibilityMode, error) {
+func (a *ftpadapter) Visibility(_ context.Context, _ string) (VisibilityMode, error) {
 	return "", errors.ErrUnsupported
 }
 
 func (a *ftpadapter) Write(ctx context.Context, path string, content []byte, config *FTPWriteConfig) error {
-	errChan := makeErrChan()
+	return a.WriteStream(ctx, path, bytes.NewBuffer(content), config)
+}
 
-	if config == nil {
-		config = &FTPWriteConfig{}
+func (a *ftpadapter) WriteStream(ctx context.Context, path string, stream io.Reader, config *FTPWriteConfig) error {
+	if stream == nil {
+		return ErrNilReader
 	}
+	if config == nil {
+		config = &FTPWriteConfig{Append: false}
+	}
+	errChan := makeErrChan()
 
 	go func() {
 		defer close(errChan)
@@ -375,15 +420,16 @@ func (a *ftpadapter) Write(ctx context.Context, path string, content []byte, con
 			errChan <- err
 			return
 		}
-		defer client.Quit()
+		defer func(client *ftp.ServerConn) {
+			_ = client.Quit()
+		}(client)
 
-		buffer := bytes.NewBuffer(content)
 		if err := ensureFtpDirectory(client, path); err != nil {
 			errChan <- err
 		} else if config.Append {
-			errChan <- client.Append(path, buffer)
+			errChan <- client.Append(path, stream)
 		} else {
-			errChan <- client.Stor(path, buffer)
+			errChan <- client.Stor(path, stream)
 		}
 	}()
 

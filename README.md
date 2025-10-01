@@ -30,15 +30,16 @@ import (
 )
 
 // Local adapter
-localTmp, err := adapters.NewLocalAdapter("/tmp", nil)
-
-// List files
-files, err := localHome.ListContents(ctx, ".", true)
+localAdapter, err := adapters.NewLocalAdapter("/tmp", nil)
 if err != nil {
     panic(err)
 }
-
-fmt.Println(files)
+// List files from local adapter
+if files, err := localAdapter.ListContents(ctx, ".", true); err != nil {
+    panic(err)
+} else {
+    fmt.Println(files)
+}
 ```
 
 ## Adapter Interface and Extensibility

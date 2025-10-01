@@ -23,6 +23,7 @@ import (
 	"google.golang.org/api/option"
 )
 
+//goland:noinspection SpellCheckingInspection
 type gcsadapter struct {
 	handle          *storage.BucketHandle
 	visibilityToACL map[VisibilityMode]string
@@ -158,9 +159,16 @@ func (a *gcsadapter) ComputeChecksum(ctx context.Context, path string, hasher ha
 		defer close(csChan)
 		defer close(errChan)
 
-		if content, err := a.Read(ctx, path); err != nil {
+		reader, err := a.ReadStream(ctx, path)
+		if err != nil {
 			errChan <- err
-		} else if _, err := hasher.Write(content); err != nil {
+			return
+		}
+		defer func(reader io.ReadCloser) {
+			_ = reader.Close()
+		}(reader)
+
+		if _, err := io.Copy(hasher, reader); err != nil {
 			errChan <- err
 		} else {
 			csChan <- hex.EncodeToString(hasher.Sum(nil))
@@ -268,7 +276,7 @@ func (a *gcsadapter) GetPublicUrl(ctx context.Context, path string, config *stor
 }
 
 // GetTemporaryUrl implements Adapter.
-func (a *gcsadapter) GetTemporaryUrl(ctx context.Context, path string, config any) (string, error) {
+func (a *gcsadapter) GetTemporaryUrl(_ context.Context, _ string, _ any) (string, error) {
 	return "", errors.ErrUnsupported
 }
 
@@ -343,11 +351,22 @@ func (a *gcsadapter) MimeType(ctx context.Context, path string) (string, error) 
 
 		if attrs, err := objHandle.Attrs(ctx); err != nil {
 			errChan <- err
+			return
 		} else if len(attrs.ContentType) > 0 {
 			mimeTypeChan <- attrs.ContentType
-		} else if reader, err := objHandle.NewReader(ctx); err != nil {
+			return
+		}
+
+		reader, err := a.ReadStream(ctx, path)
+		if err != nil {
 			errChan <- err
-		} else if mimeType, err := mimetype.DetectReader(reader); err != nil {
+			return
+		}
+		defer func(reader io.ReadCloser) {
+			_ = reader.Close()
+		}(reader)
+
+		if mimeType, err := mimetype.DetectReader(reader); err != nil {
 			errChan <- err
 		} else {
 			mimeTypeChan <- mimeType.String()
@@ -370,28 +389,40 @@ func (a *gcsadapter) Move(ctx context.Context, sourcePath string, destPath strin
 }
 
 func (a *gcsadapter) Read(ctx context.Context, path string) ([]byte, error) {
-	contentChan, errChan := makeValueErrChans[[]byte]()
+	reader, err := a.ReadStream(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	defer func(reader io.ReadCloser) {
+		_ = reader.Close()
+	}(reader)
+
+	if content, err := io.ReadAll(reader); err != nil {
+		return nil, err
+	} else {
+		return content, nil
+	}
+}
+
+func (a *gcsadapter) ReadStream(ctx context.Context, path string) (io.ReadCloser, error) {
+	readerChan, errChan := makeValueErrChans[io.ReadCloser]()
 	objHandle, err := a.parsePath(path)
 	if err != nil {
 		return nil, err
 	}
 
 	go func() {
-		defer close(contentChan)
+		defer close(readerChan)
 		defer close(errChan)
 
 		if reader, err := objHandle.NewReader(ctx); err != nil {
 			errChan <- err
-		} else if content, err := io.ReadAll(reader); err != nil {
-			errChan <- err
 		} else {
-			defer reader.Close()
-
-			contentChan <- content
+			readerChan <- reader
 		}
 	}()
 
-	return waitForValueOrErr(ctx, contentChan, errChan)
+	return waitForValueOrErr(ctx, readerChan, errChan)
 }
 
 func (a *gcsadapter) SetVisibility(ctx context.Context, path string, visibility VisibilityMode) error {
@@ -466,10 +497,20 @@ func (a *gcsadapter) Visibility(ctx context.Context, path string) (VisibilityMod
 }
 
 func (a *gcsadapter) Write(ctx context.Context, path string, content []byte, config *GCSWriteConfig) error {
-	if config == nil {
-		config = &GCSWriteConfig{Visibility: VisibilityPrivate}
+	return a.WriteStream(ctx, path, bytes.NewBuffer(content), config)
+}
+
+func (a *gcsadapter) WriteStream(ctx context.Context, path string, stream io.Reader, config *GCSWriteConfig) error {
+	if stream == nil {
+		return ErrNilReader
 	}
 	var objRetention *storage.ObjectRetention
+	if config == nil {
+		config = &GCSWriteConfig{}
+	}
+	if config.Visibility == "" {
+		config.Visibility = VisibilityPrivate
+	}
 	if config.RetainUntil == nil {
 		config.RetentionMode = ""
 	} else {
@@ -491,7 +532,7 @@ func (a *gcsadapter) Write(ctx context.Context, path string, content []byte, con
 		defer close(errChan)
 
 		writer := a.handle.Object(path).NewWriter(ctx)
-		if _, err := io.Copy(writer, bytes.NewBuffer(content)); err != nil {
+		if _, err := io.Copy(writer, stream); err != nil {
 			errChan <- err
 			return
 		}

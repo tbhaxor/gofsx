@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -202,6 +203,109 @@ func TestGCSAdapter(t *testing.T) {
 			assert.Equal(t, "world", attrs.Metadata["hello"])
 			assert.Equal(t, adapters.VisibilityPublic, vis)
 
+		})
+	})
+
+	t.Run("WriteSteam", func(t *testing.T) {
+		t.Run("should return error when context deadline exceeds", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+			defer cancel()
+
+			assert.ErrorIs(t, adapter.WriteStream(ctx, randomKey(), strings.NewReader("hello world"), nil), context.DeadlineExceeded)
+		})
+
+		t.Run("should create new object if it does not exist", func(t *testing.T) {
+			key := randomKey()
+			t.Cleanup(func() {
+				_ = adapter.Delete(context.Background(), key, false)
+			})
+
+			exists, _ := adapter.Exists(context.Background(), key)
+			assert.False(t, exists)
+			assert.Empty(t, adapter.WriteStream(context.Background(), key, strings.NewReader("hello world"), nil))
+			exists, _ = adapter.Exists(context.Background(), key)
+			assert.True(t, exists)
+		})
+
+		t.Run("should create new version if object exists", func(t *testing.T) {
+			key := setupTestFileForGCSAdapter(t, adapter, nil)
+
+			assert.Empty(t, adapter.WriteStream(context.Background(), key, strings.NewReader("hello world"), nil))
+			objGenerations, err := getTestGCSGenerations(client, key)
+			if err != nil {
+				t.Error(err)
+				t.Fail()
+				return
+			}
+			assert.Len(t, objGenerations, 2)
+		})
+
+		t.Run("should return error when retention mode is invalid", func(t *testing.T) {
+			retainMode := randomKey()
+
+			err := adapter.WriteStream(context.Background(), randomKey(), strings.NewReader("hello world"), &adapters.GCSWriteConfig{
+				RetainUntil:   ptr.Time(time.Now().Add(2 * time.Hour)),
+				RetentionMode: adapters.GCSObjectRetainMode(retainMode),
+			})
+			assert.EqualError(t, err, fmt.Sprintf("invalid retention mode %s", retainMode))
+
+		})
+
+		t.Run("should use default values when config is nil or empty", func(t *testing.T) {
+			keys := []string{
+				randomKey(),
+				randomKey(),
+			}
+			t.Cleanup(func() {
+				for _, key := range keys {
+					_ = adapter.Delete(context.Background(), key, false)
+				}
+			})
+
+			assert.Empty(t, adapter.WriteStream(context.Background(), keys[0], strings.NewReader("hello world"), nil))
+			attrs, _ := client.Object(keys[0]).Attrs(context.Background())
+			vis, _ := adapter.Visibility(context.Background(), keys[0])
+			assert.Empty(t, attrs.Retention)
+			assert.Empty(t, attrs.Metadata)
+			assert.Equal(t, adapters.VisibilityPrivate, vis)
+
+			assert.Empty(t, adapter.WriteStream(context.Background(), keys[1], strings.NewReader("hello world"), &adapters.GCSWriteConfig{}))
+			attrs, _ = client.Object(keys[1]).Attrs(context.Background())
+			vis, _ = adapter.Visibility(context.Background(), keys[1])
+			assert.Empty(t, attrs.Retention)
+			assert.Empty(t, attrs.Metadata)
+			assert.Equal(t, adapters.VisibilityPrivate, vis)
+		})
+
+		t.Run("should use provided config for the object", func(t *testing.T) {
+			key := randomKey()
+			t.Cleanup(func() {
+				_ = adapter.Delete(context.Background(), key, false)
+			})
+			retainUntil := time.Now().Add(30 * time.Second)
+
+			config := &adapters.GCSWriteConfig{
+				Visibility: adapters.VisibilityPublic,
+				Metadata: map[string]string{
+					"hello": "world",
+				},
+				RetentionMode: adapters.GCSObjectRetainUnlocked,
+				RetainUntil:   &retainUntil,
+			}
+
+			assert.Empty(t, adapter.WriteStream(context.Background(), key, strings.NewReader("hello world"), config))
+			attrs, _ := client.Object(key).Attrs(context.Background())
+			vis, _ := adapter.Visibility(context.Background(), key)
+			assert.NotEmpty(t, attrs.Retention)
+			assert.Equal(t, retainUntil.Unix(), attrs.RetentionExpirationTime.Unix())
+			assert.Equal(t, retainUntil.Unix(), attrs.Retention.RetainUntil.Unix())
+			assert.Equal(t, string(adapters.GCSObjectRetainUnlocked), attrs.Retention.Mode)
+			assert.Equal(t, "world", attrs.Metadata["hello"])
+			assert.Equal(t, adapters.VisibilityPublic, vis)
+		})
+
+		t.Run("should return error when stream is nil", func(t *testing.T) {
+			assert.ErrorIs(t, adapter.WriteStream(context.Background(), randomKey(), nil, nil), adapters.ErrNilReader)
 		})
 	})
 
@@ -433,6 +537,72 @@ func TestGCSAdapter(t *testing.T) {
 
 		t.Run("should return contents of the specified version id", func(t *testing.T) {
 			content, err := adapter.Read(context.Background(), key+"?"+adapters.VersionIdKey+"="+olderVersion)
+			assert.Empty(t, err)
+			assert.Equal(t, []byte("hello world"), content)
+		})
+	})
+
+	t.Run("ReadStream", func(t *testing.T) {
+		key := setupTestFileForGCSAdapter(t, adapter, nil)
+		_ = adapter.Write(context.Background(), key, []byte("updated"), nil)
+		objGenerations, err := getTestGCSGenerations(client, key)
+		if err != nil {
+			t.Error(err)
+			t.Fail()
+			return
+		}
+		olderVersion := objGenerations[1]
+
+		t.Run("should return error when context deadline exceeds", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+			defer cancel()
+
+			reader, err := adapter.ReadStream(ctx, randomKey())
+			assert.Empty(t, reader)
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
+		})
+
+		t.Run("should return error when object does not exist", func(t *testing.T) {
+			reader, err := adapter.ReadStream(context.Background(), randomKey())
+			assert.Empty(t, reader)
+			assert.ErrorIs(t, err, storage.ErrObjectNotExist)
+		})
+
+		t.Run("should return error when failed to parse version id", func(t *testing.T) {
+			reader, err := adapter.ReadStream(context.Background(), randomKey()+"?"+adapters.VersionIdKey+"="+randomKey())
+			assert.Empty(t, reader)
+			strErr := new(strconv.NumError)
+			assert.ErrorAs(t, err, &strErr)
+		})
+
+		t.Run("should return error when version id is invalid", func(t *testing.T) {
+			reader, err := adapter.ReadStream(context.Background(), randomKey()+"?"+adapters.VersionIdKey+"="+strconv.Itoa(rand.Int()))
+			assert.Empty(t, reader)
+			assert.ErrorIs(t, err, storage.ErrObjectNotExist)
+		})
+
+		t.Run("should return contents of latest version when not specified", func(t *testing.T) {
+			reader, err := adapter.ReadStream(context.Background(), key)
+			assert.Empty(t, err)
+			defer func(reader io.ReadCloser) {
+				if reader != nil {
+					_ = reader.Close()
+				}
+			}(reader)
+
+			content, err := io.ReadAll(reader)
+			assert.Empty(t, err)
+			assert.Equal(t, []byte("updated"), content)
+		})
+
+		t.Run("should return contents of the specified version id", func(t *testing.T) {
+			reader, err := adapter.ReadStream(context.Background(), key+"?"+adapters.VersionIdKey+"="+olderVersion)
+			assert.Empty(t, err)
+			defer func(reader io.ReadCloser) {
+				_ = reader.Close()
+			}(reader)
+
+			content, err := io.ReadAll(reader)
 			assert.Empty(t, err)
 			assert.Equal(t, []byte("hello world"), content)
 		})
@@ -986,11 +1156,11 @@ func TestGCSAdapter(t *testing.T) {
 				t.FailNow()
 			}
 			oldestVersionId := objGenerations[len(objGenerations)-1]
-			fmt.Println(objGenerations)
 
 			cs, err := adapter.ComputeChecksum(context.Background(), key+"?"+adapters.VersionIdKey+"="+oldestVersionId, nil)
 			assert.Empty(t, err)
 			assert.Equal(t, expectedDigest, cs)
 		})
 	})
+
 }
