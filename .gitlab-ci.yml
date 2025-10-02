@@ -3,6 +3,7 @@ variables:
 
 # Linux jobs (default GitLab runners)
 linux_tests:
+  coverage: '/total:\s+\(statements\)\s+\d+.\d+%/'
   # noinspection SpellCheckingInspection
   before_script:
     - apt-get update -qq
@@ -12,11 +13,10 @@ linux_tests:
     - echo "gofsx:gofsx" | chpasswd
     - service proftpd start
     - tmpfile=$(mktemp) && base64 --decode "$GOOGLE_APPLICATION_CREDENTIALS" > "$tmpfile" && mv "$tmpfile" "$GOOGLE_APPLICATION_CREDENTIALS"
-    - go install github.com/boumenot/gocover-cobertura@latest
     - go install gotest.tools/gotestsum@latest
   script:
-    - gotestsum --junitfile report.xml --format testname -- -timeout 15m -coverprofile=coverage.txt -covermode count ./...
-    - gocover-cobertura < coverage.txt > coverage.xml
+    - gotestsum --junitfile report-${GO_VERSION}.xml --format testname -- -timeout 15m -coverprofile=cover-${GO_VERSION}.profile ./...
+    - go tool cover -func cover-${GO_VERSION}.profile
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -26,8 +26,7 @@ linux_tests:
   image: golang:${GO_VERSION}
   artifacts:
     when: always
+    paths:
+      - report-${GO_VERSION}.xml
     reports:
-      junit: report.xml
-      coverage_report:
-        coverage_format: cobertura
-        path: coverage.xml
+      junit: report-${GO_VERSION}.xml
