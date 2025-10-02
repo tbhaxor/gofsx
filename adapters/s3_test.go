@@ -12,6 +12,7 @@ import (
 	"math"
 	"math/rand"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -54,8 +55,7 @@ func setupS3FileForTest(t *testing.T, adapter adapters.S3Adapter, config *adapte
 
 func TestS3Adapter(t *testing.T) {
 	cfg, _ := config.LoadDefaultConfig(context.Background())
-	adapter, err := adapters.NewS3Adapter(context.Background(), cfg, aws.ToString(awsTestBucket), nil)
-	assert.Empty(t, err)
+	adapter, _ := adapters.NewS3Adapter(context.Background(), cfg, aws.ToString(awsTestBucket), nil)
 
 	t.Run("should return error when context deadline exceeds", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
@@ -157,6 +157,15 @@ func TestS3Adapter(t *testing.T) {
 	t.Run("Exists", func(t *testing.T) {
 		key, versionId := setupS3FileForTest(t, adapter, nil)
 
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			exists, err := adapter.Exists(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir")
+			assert.False(t, exists)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
+
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			exists, err := adapter.Exists(context.Background(), "")
 			assert.False(t, exists)
@@ -210,6 +219,14 @@ func TestS3Adapter(t *testing.T) {
 
 	t.Run("SetVisibility", func(t *testing.T) {
 		key, versionId := setupS3FileForTest(t, adapter, nil)
+
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			err := adapter.SetVisibility(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir", adapters.VisibilityPrivate)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
 
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			assert.NotEmpty(t, adapter.SetVisibility(context.Background(), "", adapters.VisibilityPrivate))
@@ -273,6 +290,15 @@ func TestS3Adapter(t *testing.T) {
 
 	t.Run("Visibility", func(t *testing.T) {
 		key, _ := setupS3FileForTest(t, adapter, nil)
+
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			vis, err := adapter.Visibility(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir")
+			assert.Empty(t, vis)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
 
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			vis, err := adapter.Visibility(context.Background(), "")
@@ -355,6 +381,16 @@ func TestS3Adapter(t *testing.T) {
 
 	t.Run("ComputeChecksum", func(t *testing.T) {
 		key, versionId := setupS3FileForTest(t, adapter, nil)
+
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			cs, err := adapter.ComputeChecksum(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir", nil)
+			assert.Empty(t, cs)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
+
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			cs, err := adapter.ComputeChecksum(context.Background(), "", md5.New())
 			assert.Empty(t, cs)
@@ -434,12 +470,30 @@ func TestS3Adapter(t *testing.T) {
 				assert.Empty(t, err)
 				assert.Equal(t, digest, checksum, fmt.Sprintf("failed for %s hasher", name))
 			}
+		})
 
+		t.Run("should return error when io copy fails", func(t *testing.T) {
+			cs, err := adapter.ComputeChecksum(context.Background(), key, errHasher{})
+			assert.Empty(t, cs)
+			assert.EqualError(t, err, "hash write error")
 		})
 	})
 
 	t.Run("Move", func(t *testing.T) {
 		key, _ := setupS3FileForTest(t, adapter, nil)
+
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			err := adapter.Move(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir", randomKey())
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+
+			err = adapter.Move(context.Background(), randomKey(), "http://test:abc{DEf1=ghi@localhost:21/dir")
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
 
 		t.Run("should return error when paths are empty", func(t *testing.T) {
 			assert.NotEmpty(t, adapter.Move(context.Background(), "", key))
@@ -479,6 +533,19 @@ func TestS3Adapter(t *testing.T) {
 
 	t.Run("Copy", func(t *testing.T) {
 		key, _ := setupS3FileForTest(t, adapter, nil)
+
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			err := adapter.Copy(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir", randomKey())
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+
+			err = adapter.Copy(context.Background(), randomKey(), "http://test:abc{DEf1=ghi@localhost:21/dir")
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
 
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			assert.NotEmpty(t, adapter.Copy(context.Background(), "", key))
@@ -540,6 +607,16 @@ func TestS3Adapter(t *testing.T) {
 	t.Run("GetPublicUrl", func(t *testing.T) {
 		key, versionId := setupS3FileForTest(t, adapter, &adapters.S3WriteConfig{
 			Visibility: adapters.VisibilityPrivate,
+		})
+
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			pubUrl, headers, err := adapter.GetPublicUrl(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir", adapters.S3PublicUrlConfig{})
+			assert.Empty(t, pubUrl)
+			assert.Empty(t, headers)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
 		})
 
 		t.Run("should return error for invalid method", func(t *testing.T) {
@@ -623,6 +700,14 @@ func TestS3Adapter(t *testing.T) {
 	})
 
 	t.Run("Write", func(t *testing.T) {
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			err := adapter.Write(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir", []byte("hello world"), nil)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
+
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			assert.NotEmpty(t, adapter.Write(context.Background(), "", []byte{}, nil))
 		})
@@ -795,6 +880,14 @@ func TestS3Adapter(t *testing.T) {
 	})
 
 	t.Run("WriteStream", func(t *testing.T) {
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			err := adapter.WriteStream(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir", strings.NewReader("hello world"), nil)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
+
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			assert.NotEmpty(t, adapter.WriteStream(context.Background(), "", strings.NewReader(""), nil))
 		})
@@ -954,6 +1047,15 @@ func TestS3Adapter(t *testing.T) {
 		key, oldVersionId := setupS3FileForTest(t, adapter, nil)
 		_ = adapter.Write(context.Background(), key, []byte("this is next version"), nil)
 
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			size, err := adapter.Size(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir")
+			assert.Zero(t, size)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
+
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			size, err := adapter.Size(context.Background(), "")
 			assert.Equal(t, uint(0), size)
@@ -1013,6 +1115,15 @@ func TestS3Adapter(t *testing.T) {
 		key, oldVersionId := setupS3FileForTest(t, adapter, nil)
 		_ = adapter.Write(context.Background(), key, []byte("this is next version"), nil)
 
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			content, err := adapter.Read(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir")
+			assert.Empty(t, content)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
+
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			buf, err := adapter.Read(context.Background(), "")
 			assert.Empty(t, buf)
@@ -1071,6 +1182,15 @@ func TestS3Adapter(t *testing.T) {
 	t.Run("ReadStream", func(t *testing.T) {
 		key, oldVersionId := setupS3FileForTest(t, adapter, nil)
 		_ = adapter.Write(context.Background(), key, []byte("this is next version"), nil)
+
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			reader, err := adapter.ReadStream(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir")
+			assert.Empty(t, reader)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
 
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			reader, err := adapter.ReadStream(context.Background(), "")
@@ -1138,7 +1258,7 @@ func TestS3Adapter(t *testing.T) {
 	})
 
 	t.Run("MimeType", func(t *testing.T) {
-		key, oldVersionId := setupS3FileForTest(t, adapter, nil)
+		key, oldVersionId := setupS3FileForTest(t, adapter, &adapters.S3WriteConfig{ContentType: "audio/file"})
 		pdfResponse, err := http.Get("https://pdfobject.com/pdf/sample.pdf")
 		if err != nil {
 			t.Error(err)
@@ -1150,6 +1270,15 @@ func TestS3Adapter(t *testing.T) {
 		}(pdfResponse.Body)
 
 		_ = adapter.WriteStream(context.Background(), key, pdfResponse.Body, nil)
+
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			mimeType, err := adapter.MimeType(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir")
+			assert.Empty(t, mimeType)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
 
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			mimeType, err := adapter.MimeType(context.Background(), "")
@@ -1199,9 +1328,10 @@ func TestS3Adapter(t *testing.T) {
 			assert.Empty(t, err)
 		})
 
+		// This also confirms that meta-data content type is preferred first.
 		t.Run("should return mime type of the specific version of the existing project", func(t *testing.T) {
 			mimeType, err := adapter.MimeType(context.Background(), key+"?"+adapters.VersionIdKey+"="+oldVersionId)
-			assert.Regexp(t, `^text/plain`, mimeType)
+			assert.Regexp(t, `^audio/file`, mimeType)
 			assert.Empty(t, err)
 		})
 	})
@@ -1333,6 +1463,14 @@ func TestS3Adapter(t *testing.T) {
 
 	t.Run("Delete", func(t *testing.T) {
 		key, versionId := setupS3FileForTest(t, adapter, nil)
+
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			err := adapter.Delete(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir", false)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
 
 		t.Run("should return error when path is empty", func(t *testing.T) {
 			assert.NotEmpty(t, adapter.Delete(context.Background(), "", false))

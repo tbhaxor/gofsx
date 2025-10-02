@@ -3,6 +3,7 @@ module gitlab.com/tbhaxor/gofsx
 go 1.24.0
 
 require (
+	cloud.google.com/go/auth v0.16.5
 	cloud.google.com/go/storage v1.57.0
 	github.com/aws/aws-sdk-go-v2 v1.39.2
 	github.com/aws/aws-sdk-go-v2/config v1.31.12
@@ -12,7 +13,6 @@ require (
 	github.com/gabriel-vasile/mimetype v1.4.10
 	github.com/jlaffaye/ftp v0.2.0
 	github.com/stretchr/testify v1.11.1
-	golang.org/x/oauth2 v0.31.0
 	golang.org/x/sys v0.36.0
 	google.golang.org/api v0.251.0
 )
@@ -20,7 +20,6 @@ require (
 require (
 	cel.dev/expr v0.24.0 // indirect
 	cloud.google.com/go v0.123.0 // indirect
-	cloud.google.com/go/auth v0.16.5 // indirect
 	cloud.google.com/go/auth/oauth2adapt v0.2.8 // indirect
 	cloud.google.com/go/compute/metadata v0.9.0 // indirect
 	cloud.google.com/go/iam v1.5.2 // indirect
@@ -72,6 +71,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.38.0 // indirect
 	golang.org/x/crypto v0.42.0 // indirect
 	golang.org/x/net v0.44.0 // indirect
+	golang.org/x/oauth2 v0.31.0 // indirect
 	golang.org/x/sync v0.17.0 // indirect
 	golang.org/x/text v0.29.0 // indirect
 	golang.org/x/time v0.13.0 // indirect
