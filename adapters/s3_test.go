@@ -711,7 +711,7 @@ func TestS3Adapter(t *testing.T) {
 			assert.Empty(t, headObjResp.ObjectLockMode)
 		})
 
-		t.Run("should accept rentain until and set lock mode to complaince if not specified", func(t *testing.T) {
+		t.Run("should accept rentain until and set lock mode to compliance if not specified", func(t *testing.T) {
 			key := randomKey()
 			t.Cleanup(func() {
 				_ = adapter.Delete(context.Background(), key, false)
