@@ -12,6 +12,7 @@ import (
 	"io"
 	"math/rand"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,16 +57,21 @@ func getTestGCSGenerations(client *storage.BucketHandle, key string) ([]string, 
 }
 
 func TestGCSAdapter(t *testing.T) {
-	adapter, err := adapters.NewGCSAdapter(context.Background(), nil, "gofsx-testing", nil)
+	adapter, err := adapters.NewGCSAdapter(context.Background(), "gofsx-testing", nil)
 	if err != nil {
 		t.Error(err)
-		return
 	}
 	client := adapter.GetClient()
-	assert.NotEmpty(t, adapter)
+
+	t.Run("should return error when fetching application default credentials fails", func(t *testing.T) {
+		t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+		adapter, err := adapters.NewGCSAdapter(context.Background(), "gofsx-testing", nil)
+		assert.Empty(t, adapter)
+		assert.NotEmpty(t, err)
+	})
 
 	t.Run("should return error when bucket does not exist", func(t *testing.T) {
-		adapter, err := adapters.NewGCSAdapter(context.Background(), nil, randomKey(), nil)
+		adapter, err := adapters.NewGCSAdapter(context.Background(), randomKey(), nil)
 		assert.Empty(t, adapter)
 		gErr := new(googleapi.Error)
 		assert.ErrorAs(t, err, &gErr)
@@ -83,7 +89,7 @@ func TestGCSAdapter(t *testing.T) {
 	})
 
 	t.Run("should use provided acl when visibility map is set", func(t *testing.T) {
-		adapter, _ := adapters.NewGCSAdapter(context.Background(), nil, "gofsx-testing", map[adapters.VisibilityMode]string{
+		adapter, _ := adapters.NewGCSAdapter(context.Background(), "gofsx-testing", map[adapters.VisibilityMode]string{
 			adapters.VisibilityPrivate: "publicRead",
 			adapters.VisibilityPublic:  "private",
 		})
@@ -100,7 +106,7 @@ func TestGCSAdapter(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
 		defer cancel()
 
-		adapter, err := adapters.NewGCSAdapter(ctx, nil, "gofsx-testing", nil)
+		adapter, err := adapters.NewGCSAdapter(ctx, "gofsx-testing", nil)
 		assert.Empty(t, adapter)
 		assert.ErrorIs(t, context.DeadlineExceeded, err)
 	})
@@ -333,6 +339,21 @@ func TestGCSAdapter(t *testing.T) {
 		olderVersion := objGenerations[1]
 		_ = adapter.SetVisibility(context.Background(), key+"?"+adapters.VersionIdKey+"="+olderVersion, adapters.VisibilityPublic)
 
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			vis, err := adapter.Visibility(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir")
+			assert.Empty(t, vis)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
+
+		t.Run("should return error when path is empty", func(t *testing.T) {
+			vis, err := adapter.Visibility(context.Background(), "")
+			assert.Empty(t, vis)
+			assert.EqualError(t, err, "path is required")
+		})
+
 		t.Run("should return error when context deadline exceeds", func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
 			defer cancel()
@@ -385,6 +406,21 @@ func TestGCSAdapter(t *testing.T) {
 		}
 		olderVersion := objGenerations[1]
 
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			size, err := adapter.Size(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir")
+			assert.Zero(t, size)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
+
+		t.Run("should return error when path is empty", func(t *testing.T) {
+			size, err := adapter.Size(context.Background(), "")
+			assert.Zero(t, size)
+			assert.EqualError(t, err, "path is required")
+		})
+
 		t.Run("should return error when context deadline exceeds", func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
 			defer cancel()
@@ -427,6 +463,19 @@ func TestGCSAdapter(t *testing.T) {
 	})
 
 	t.Run("SetVisibility", func(t *testing.T) {
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			err := adapter.SetVisibility(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir", adapters.VisibilityPrivate)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
+
+		t.Run("should return error when path is empty", func(t *testing.T) {
+			err := adapter.SetVisibility(context.Background(), "", adapters.VisibilityPrivate)
+			assert.EqualError(t, err, "path is required")
+		})
+
 		t.Run("should return error when context deadline exceeds", func(t *testing.T) {
 			key := setupTestFileForGCSAdapter(t, adapter, nil)
 			ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
@@ -516,6 +565,21 @@ func TestGCSAdapter(t *testing.T) {
 		}
 		olderVersion := objGenerations[1]
 
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			content, err := adapter.Read(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir")
+			assert.Empty(t, content)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
+
+		t.Run("should return error when path is empty", func(t *testing.T) {
+			content, err := adapter.Read(context.Background(), "")
+			assert.Empty(t, content)
+			assert.EqualError(t, err, "path is required")
+		})
+
 		t.Run("should return error when context deadline exceeds", func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
 			defer cancel()
@@ -567,6 +631,21 @@ func TestGCSAdapter(t *testing.T) {
 			return
 		}
 		olderVersion := objGenerations[1]
+
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			reader, err := adapter.ReadStream(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir")
+			assert.Empty(t, reader)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
+
+		t.Run("should return error when path is empty", func(t *testing.T) {
+			reader, err := adapter.ReadStream(context.Background(), "")
+			assert.Empty(t, reader)
+			assert.EqualError(t, err, "path is required")
+		})
 
 		t.Run("should return error when context deadline exceeds", func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
@@ -662,8 +741,24 @@ func TestGCSAdapter(t *testing.T) {
 			t.Fail()
 			return
 		}
-		//goland:noinspection GoUnhandledErrorResult
-		defer pdfResponse.Body.Close()
+		defer func(Body io.ReadCloser) {
+			_ = Body.Close()
+		}(pdfResponse.Body)
+
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			mimeType, err := adapter.MimeType(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir")
+			assert.Empty(t, mimeType)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
+
+		t.Run("should return error when path is empty", func(t *testing.T) {
+			mimeType, err := adapter.MimeType(context.Background(), "")
+			assert.Empty(t, mimeType)
+			assert.EqualError(t, err, "path is required")
+		})
 
 		pdfBytes, err := io.ReadAll(pdfResponse.Body)
 		if err != nil {
@@ -943,6 +1038,21 @@ func TestGCSAdapter(t *testing.T) {
 	})
 
 	t.Run("Exists", func(t *testing.T) {
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			exists, err := adapter.Exists(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir")
+			assert.False(t, exists)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
+
+		t.Run("should return error when path is empty", func(t *testing.T) {
+			exists, err := adapter.Exists(context.Background(), "")
+			assert.False(t, exists)
+			assert.EqualError(t, err, "path is required")
+		})
+
 		t.Run("should return error when context deadline exceeds", func(t *testing.T) {
 			key := setupTestFileForGCSAdapter(t, adapter, nil)
 			ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
@@ -988,6 +1098,19 @@ func TestGCSAdapter(t *testing.T) {
 	})
 
 	t.Run("Delete", func(t *testing.T) {
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			err := adapter.Delete(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir", false)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
+
+		t.Run("should return error when path is empty", func(t *testing.T) {
+			err := adapter.Delete(context.Background(), "", false)
+			assert.EqualError(t, err, "path is required")
+		})
+
 		t.Run("should return error when context deadline exceeds", func(t *testing.T) {
 			key := setupTestFileForGCSAdapter(t, adapter, nil)
 			ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
@@ -1090,6 +1213,21 @@ func TestGCSAdapter(t *testing.T) {
 	})
 
 	t.Run("ComputeChecksum", func(t *testing.T) {
+		t.Run("should return error when path is invalid url", func(t *testing.T) {
+			cs, err := adapter.ComputeChecksum(context.Background(), "http://test:abc{DEf1=ghi@localhost:21/dir", nil)
+			assert.Empty(t, cs)
+			urlErr := new(url.Error)
+			assert.ErrorAs(t, err, &urlErr)
+			assert.Equal(t, "parse", urlErr.Op)
+			assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+		})
+
+		t.Run("should return error when path is empty", func(t *testing.T) {
+			cs, err := adapter.ComputeChecksum(context.Background(), "", nil)
+			assert.Empty(t, cs)
+			assert.EqualError(t, err, "path is required")
+		})
+
 		t.Run("should return error when context deadline exceeds", func(t *testing.T) {
 			key := setupTestFileForGCSAdapter(t, adapter, nil)
 			ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)

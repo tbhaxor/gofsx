@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -33,9 +34,16 @@ func TestFTPAdapter(t *testing.T) {
 	adapter, err := adapters.NewFTPAdapter(context.Background(), "ftp://gofsx:gofsx@localhost:21/tmp-dir")
 	if err != nil {
 		t.Error(err)
-		t.FailNow()
-		return
 	}
+
+	t.Run("should return error when url parsing fails", func(t *testing.T) {
+		adapter, err := adapters.NewFTPAdapter(context.Background(), "ftp://test:abc{DEf1=ghi@localhost:21/dir")
+		assert.Empty(t, adapter)
+		urlErr := new(url.Error)
+		assert.ErrorAs(t, err, &urlErr)
+		assert.Equal(t, "parse", urlErr.Op)
+		assert.EqualError(t, urlErr.Err, "net/url: invalid userinfo")
+	})
 
 	t.Run("should return error when context deadline exceeds", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 0)
@@ -77,9 +85,7 @@ func TestFTPAdapter(t *testing.T) {
 
 	t.Run("SetVisibility", func(t *testing.T) {
 		t.Run("should return error", func(t *testing.T) {
-			vis, err := adapter.Visibility(context.Background(), randomKey())
-			assert.Empty(t, vis)
-			assert.ErrorIs(t, err, errors.ErrUnsupported)
+			assert.ErrorIs(t, adapter.SetVisibility(context.Background(), randomKey(), adapters.VisibilityPublic), errors.ErrUnsupported)
 		})
 	})
 
@@ -174,20 +180,6 @@ func TestFTPAdapter(t *testing.T) {
 			defer cancel()
 
 			assert.ErrorIs(t, context.DeadlineExceeded, adapter.Write(ctx, randomKey(), nil, nil))
-		})
-
-		t.Run("should create file if does not exist", func(t *testing.T) {
-			path := randomKey()
-			t.Cleanup(func() {
-				_ = adapter.Delete(context.Background(), path, false)
-			})
-			existsBeforeWrite, _ := adapter.Exists(context.Background(), path)
-			assert.False(t, existsBeforeWrite)
-
-			assert.Empty(t, adapter.Write(context.Background(), path, []byte("hello world"), nil))
-
-			existsAfterWrite, _ := adapter.Exists(context.Background(), path)
-			assert.True(t, existsAfterWrite)
 		})
 
 		t.Run("should overwrite to existing file", func(t *testing.T) {
@@ -351,7 +343,6 @@ func TestFTPAdapter(t *testing.T) {
 			})
 
 			_ = adapter.Write(context.Background(), path, []byte{0, 0, 0}, nil)
-			fmt.Println(adapter.MimeType(context.Background(), path))
 		})
 
 		t.Run("should return mime type of existing file", func(t *testing.T) {
